@@ -64,9 +64,10 @@ ownCloud and is used to roll the setup out to other touch devices via
   pointer is moved to the touch point.
 - Partial wheel deltas are honoured by Chromium and most Win32 apps; the
   "full notches" option covers applications that are not.
-- The horizontal axis uses `MOUSEEVENTF_HWHEEL`. Browsers, Explorer and many
-  other apps honour it; several text editors ignore it and would need
-  Shift+vertical wheel instead.
+- The horizontal axis uses `MOUSEEVENTF_HWHEEL`. Browsers (Brave, Chromium,
+  Firefox) honour it; the File Explorer file list and several text editors
+  ignore it. Verified on the Yoga: Explorer does not scroll sideways, and that
+  is accepted - no Shift+wheel or UIA fallback.
 - The axis is locked per gesture after `momentum.AXIS_LOCK_THRESHOLD_PX`, so
   diagonal flicks scroll one axis only. With `horizontal` off, the horizontal
   flicks are no longer swallowed, so NVDA keeps its own actions for them.

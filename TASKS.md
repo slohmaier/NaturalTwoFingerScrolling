@@ -38,14 +38,15 @@
   left/right are bound, horizontal glide reuses the momentum math. New settings
   "horizontal" and "horizontalInvert" (for devices where the direction is
   wrong). With "horizontal" off, left/right flicks are no longer swallowed.
+- 2026-12-14: 0.3.0 tested on the ThinkPad L13 Yoga: sideways scrolling works
+  in Brave and the direction is right (no `horizontalInvert` needed). The File
+  Explorer file list ignores `MOUSEEVENTF_HWHEEL` and does not scroll sideways;
+  decision: leave it, no Shift+wheel or UIA fallback.
 
 ## Open
 
-- Test sideways scrolling on the ThinkPad L13 Yoga: Brave (wide table, code
-  block), Explorer, Settings. Check whether the direction is right and whether
-  "horizontalInvert" is needed.
-- Check which apps ignore `MOUSEEVENTF_HWHEEL`; if too many, offer a Shift+wheel
-  fallback for the horizontal axis.
+- Test which other apps honour the horizontal wheel (Brave works). Keep the
+  add-on docs in step with the results.
 - Word navigation on touch: two-finger left/right now scrolls sideways. Decide
   whether word navigation should move to another gesture, for example
   three-finger left/right, and record the choice in the NVDATouch folder.

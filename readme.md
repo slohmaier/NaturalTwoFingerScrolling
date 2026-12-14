@@ -34,10 +34,11 @@ fingers scrolls, not necessarily the window with the focus.
 By default a flick up scrolls forward, like Android and iOS, and the content
 moves with your fingers on both axes.
 
-Sideways scrolling uses the horizontal mouse wheel, which browsers, File
-Explorer and many other programs support. Programs that only know the vertical
-wheel ignore it. If sideways scrolling runs the wrong way on your device, turn
-on "Reverse the sideways scrolling direction".
+Sideways scrolling uses the horizontal mouse wheel. Browsers such as Brave,
+Chromium and Firefox honour it; File Explorer's file list and several text
+editors ignore it, so there sideways scrolling does nothing. If sideways
+scrolling runs the wrong way on your device, turn on "Reverse the sideways
+scrolling direction".
 
 ## Settings
 
