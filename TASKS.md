@@ -42,6 +42,8 @@
   in Brave and the direction is right (no `horizontalInvert` needed). The File
   Explorer file list ignores `MOUSEEVENTF_HWHEEL` and does not scroll sideways;
   decision: leave it, no Shift+wheel or UIA fallback.
+- 2026-12-14: Published release v0.3.0 with the packaged add-on attached:
+  https://github.com/slohmaier/NaturalTwoFingerScrolling/releases/tag/v0.3.0
 
 ## Open
 
