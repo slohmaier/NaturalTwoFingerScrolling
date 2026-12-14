@@ -40,6 +40,8 @@ CONFIG_SPEC = {
 	"fullNotches": "boolean(default=False)",
 	"follow": "boolean(default=True)",
 	"followPixelsPerTick": "integer(20, 200, default=55)",
+	"horizontal": "boolean(default=True)",
+	"horizontalInvert": "boolean(default=False)",
 }
 
 #: Translation context for the script category, matches NVDA's built-in one.
@@ -52,18 +54,35 @@ _POINTER_KEYS = ("keep", "restore", "off")
 #: reliable velocity is available.
 _SEQUENTIAL_TICKS = 4.0
 
+#: Touch modes the add-on binds its gestures in.
+_MODES = ("text", "object", "browse")
+
 #: Sequential two-finger gestures whose second flick points down.
 _SEQUENTIAL_END_DOWN = tuple(
 	"ts(%s):2finger_%s" % (mode, action)
-	for mode in ("text", "object", "browse")
+	for mode in _MODES
 	for action in ("flickupthendown", "flickrightthendown", "flickleftthendown")
 )
 
 #: Sequential two-finger gestures whose second flick points up.
 _SEQUENTIAL_END_UP = tuple(
 	"ts(%s):2finger_%s" % (mode, action)
-	for mode in ("text", "object", "browse")
+	for mode in _MODES
 	for action in ("flickdownthenup", "flickrightthenup", "flickleftthenup")
+)
+
+#: Sequential two-finger gestures whose second flick points left.
+_SEQUENTIAL_END_LEFT = tuple(
+	"ts(%s):2finger_%s" % (mode, action)
+	for mode in _MODES
+	for action in ("flickupthenleft", "flickdownthenleft", "flickrightthenleft")
+)
+
+#: Sequential two-finger gestures whose second flick points right.
+_SEQUENTIAL_END_RIGHT = tuple(
+	"ts(%s):2finger_%s" % (mode, action)
+	for mode in _MODES
+	for action in ("flickupthenright", "flickdownthenright", "flickleftthenright")
 )
 
 
@@ -163,6 +182,24 @@ class NaturalScrollingPanel(SettingsPanel):
 			initial=settings["followPixelsPerTick"],
 		)
 
+		# Translators: Check box to enable sideways scrolling with two fingers.
+		self.horizontalCheckBox = helper.addItem(
+			wx.CheckBox(
+				self,
+				label=_("Also scroll sideways with two fingers"),
+			),
+		)
+		self.horizontalCheckBox.SetValue(settings["horizontal"])
+
+		# Translators: Check box to reverse the sideways scrolling direction.
+		self.horizontalInvertCheckBox = helper.addItem(
+			wx.CheckBox(
+				self,
+				label=_("Reverse the sideways scrolling direction"),
+			),
+		)
+		self.horizontalInvertCheckBox.SetValue(settings["horizontalInvert"])
+
 	def onSave(self):
 		settings = config.conf[ADDON_SECTION]
 		settings["direction"] = _DIRECTION_KEYS[self.directionChoice.GetSelection()]
@@ -171,6 +208,8 @@ class NaturalScrollingPanel(SettingsPanel):
 		settings["fullNotches"] = self.fullNotchesCheckBox.GetValue()
 		settings["follow"] = self.followCheckBox.GetValue()
 		settings["followPixelsPerTick"] = self.followPixelsControl.GetValue()
+		settings["horizontal"] = self.horizontalCheckBox.GetValue()
+		settings["horizontalInvert"] = self.horizontalInvertCheckBox.GetValue()
 
 
 class GlobalPlugin(globalPluginHandler.GlobalPlugin):
@@ -182,6 +221,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._stepIndex = 0
 		self._pendingDelta = 0.0
 		self._sign = 0
+		self._isVertical = True
 		self._fullNotches = False
 		self._restorePosition = None
 		self._touchReleasedForLock = False
@@ -189,6 +229,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._hook = touchhook.TouchHook(
 			isEnabled=lambda: config.conf[ADDON_SECTION]["follow"],
 			getPixelsPerTick=lambda: config.conf[ADDON_SECTION]["followPixelsPerTick"],
+			getHorizontalSign=self._horizontalSign,
 			onStart=self._onTouchStart,
 			onLift=self._onTouchLift,
 		)
@@ -247,6 +288,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._steps = []
 		self._restorePointer()
 
+	def _horizontalSign(self):
+		"""Return 0 when sideways scrolling is off, else the direction sign."""
+		settings = config.conf[ADDON_SECTION]
+		if not settings["horizontal"]:
+			return 0
+		return -1 if settings["horizontalInvert"] else 1
+
 	def _restorePointer(self):
 		if self._restorePosition is None:
 			return
@@ -278,34 +326,39 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			% (x, y, config.conf[ADDON_SECTION]["followPixelsPerTick"]),
 		)
 
-	def _onTouchLift(self, velocityY):
+	def _onTouchLift(self, axis, velocity):
 		# Called from the touch thread when the two fingers leave the screen.
-		core.callLater(0, self._startGlideFromLift, velocityY)
+		core.callLater(0, self._startGlideFromLift, axis, velocity)
 
-	def _startGlideFromLift(self, velocityY):
+	def _startGlideFromLift(self, axis, velocity):
+		isVertical = axis != momentum.AXIS_X
+		if not isVertical and not self._horizontalSign():
+			return
 		# A tap or a very slow release should not produce momentum.
-		if abs(velocityY) < 80:
-			log.debug("NaturalScrolling: lift too slow for a glide (%.0f px/s)" % abs(velocityY))
+		if abs(velocity) < 80:
+			log.debug("NaturalScrolling: lift too slow for a glide (%.0f px/s)" % abs(velocity))
 			return
 		settings = config.conf[ADDON_SECTION]
 		totalTicks = momentum.ticksForVelocity(
-			velocityY,
+			velocity,
 			speedPercent=settings["speed"],
 			maxTicks=settings["maxTicks"],
 		)
-		# Fingers moving up mean the content scrolls forward, which is a
-		# negative wheel delta.
-		sign = -1 if velocityY < 0 else 1
+		sign = momentum.wheelDeltaSign(velocity, isVertical=isVertical)
+		if not isVertical:
+			sign *= self._horizontalSign()
+		name = "vertical" if isVertical else "horizontal"
 		log.info(
-			"NaturalScrolling: lift v=%.0f px/s ticks=%.2f sign=%d"
-			% (abs(velocityY), totalTicks, sign),
+			"NaturalScrolling: lift %s v=%.0f px/s ticks=%.2f sign=%d"
+			% (name, abs(velocity), totalTicks, sign),
 		)
-		self._startGlide(totalTicks, sign)
+		self._startGlide(totalTicks, sign, isVertical)
 
-	def _startGlide(self, totalTicks, sign):
+	def _startGlide(self, totalTicks, sign, isVertical=True):
 		self._cancelAnimation()
 		self._fullNotches = config.conf[ADDON_SECTION]["fullNotches"]
 		self._sign = sign
+		self._isVertical = isVertical
 		durationMs = momentum.durationForTicks(totalTicks)
 		self._steps = momentum.buildSteps(totalTicks, durationMs=durationMs)
 		self._stepIndex = 0
@@ -329,18 +382,43 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		# Wheel up is positive and scrolls backwards, wheel down scrolls forwards.
 		sign = -1 if forward else 1
 		self._movePointer(gesture.x, gesture.y)
+		self._logGesture(gesture, "vertical", velocityY, totalTicks)
+		self._startGlide(totalTicks, sign, isVertical=True)
+
+	def _scrollHorizontal(self, gesture, toLeft, fixedTicks=None):
+		settings = config.conf[ADDON_SECTION]
+		directionSign = self._horizontalSign()
+		if not directionSign:
+			return
+		velocityX, _velocityY = _fingerVelocity(gesture)
+		if fixedTicks is None:
+			totalTicks = momentum.ticksForVelocity(
+				velocityX,
+				speedPercent=settings["speed"],
+				maxTicks=settings["maxTicks"],
+			)
+		else:
+			totalTicks = float(fixedTicks)
+		# The content follows the fingers: a flick to the left moves it left,
+		# and the horizontal wheel is defined the other way round.
+		sign = (1 if toLeft else -1) * directionSign
+		self._movePointer(gesture.x, gesture.y)
+		self._logGesture(gesture, "horizontal", velocityX, totalTicks)
+		self._startGlide(totalTicks, sign, isVertical=False)
+
+	def _logGesture(self, gesture, axisName, velocity, totalTicks):
 		log.info(
-			"NaturalScrolling: %s mode=%s v=%.0f px/s ticks=%.2f pointer=(%d,%d)"
+			"NaturalScrolling: %s mode=%s axis=%s v=%.0f px/s ticks=%.2f pointer=(%d,%d)"
 			% (
 				gesture.identifiers[0],
 				getattr(gesture, "mode", "?"),
-				abs(velocityY),
+				axisName,
+				abs(velocity),
 				totalTicks,
 				gesture.x,
 				gesture.y,
 			),
 		)
-		self._startGlide(totalTicks, sign)
 
 	def _step(self, generation):
 		if generation != self._generation or self._stepIndex >= len(self._steps):
@@ -355,7 +433,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._pendingDelta -= wheelDelta
 		if wheelDelta:
 			try:
-				mouseHandler.scrollMouseWheel(wheelDelta, isVertical=True)
+				mouseHandler.scrollMouseWheel(wheelDelta, isVertical=self._isVertical)
 			except Exception:
 				log.exception("Could not send a wheel event")
 				self._cancelAnimation()
@@ -368,7 +446,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def _finishAnimation(self):
 		if self._pendingDelta:
 			try:
-				mouseHandler.scrollMouseWheel(int(self._pendingDelta), isVertical=True)
+				mouseHandler.scrollMouseWheel(int(self._pendingDelta), isVertical=self._isVertical)
 			except Exception:
 				log.exception("Could not send the last wheel event")
 		self._steps = []
@@ -418,6 +496,54 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	)
 	def script_scrollWithSequentialUp(self, gesture):
 		self._scroll(gesture, flickUp=True, fixedTicks=_SEQUENTIAL_TICKS)
+
+	@script(
+		# Translators: Description of the two finger flick to the left.
+		description=_("Scrolls the content under the fingers to the left, with momentum"),
+		category=SCRCAT_TOUCH,
+		gestures=(
+			"ts(text):2finger_flickLeft",
+			"ts(object):2finger_flickLeft",
+			"ts(browse):2finger_flickLeft",
+		),
+	)
+	def script_scrollWithFlickLeft(self, gesture):
+		self._scrollHorizontal(gesture, toLeft=True)
+
+	@script(
+		# Translators: Description of the two finger flick to the right.
+		description=_("Scrolls the content under the fingers to the right, with momentum"),
+		category=SCRCAT_TOUCH,
+		gestures=(
+			"ts(text):2finger_flickRight",
+			"ts(object):2finger_flickRight",
+			"ts(browse):2finger_flickRight",
+		),
+	)
+	def script_scrollWithFlickRight(self, gesture):
+		self._scrollHorizontal(gesture, toLeft=False)
+
+	@script(
+		# Translators: Description of the sequential two finger gesture ending in a flick to the left.
+		description=_(
+			"Scrolls the content under the fingers to the left after a quick two finger flick sequence",
+		),
+		category=SCRCAT_TOUCH,
+		gestures=_SEQUENTIAL_END_LEFT,
+	)
+	def script_scrollWithSequentialLeft(self, gesture):
+		self._scrollHorizontal(gesture, toLeft=True, fixedTicks=_SEQUENTIAL_TICKS)
+
+	@script(
+		# Translators: Description of the sequential two finger gesture ending in a flick to the right.
+		description=_(
+			"Scrolls the content under the fingers to the right after a quick two finger flick sequence",
+		),
+		category=SCRCAT_TOUCH,
+		gestures=_SEQUENTIAL_END_RIGHT,
+	)
+	def script_scrollWithSequentialRight(self, gesture):
+		self._scrollHorizontal(gesture, toLeft=False, fixedTicks=_SEQUENTIAL_TICKS)
 
 	def _clickAt(self, x, y, secondary=False):
 		try:

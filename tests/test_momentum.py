@@ -66,3 +66,31 @@ def test_movement_units_follow_direction_and_scale():
 	assert momentum.unitsForMovement(-55, 55) == -120.0
 	assert momentum.unitsForMovement(55, 55) == 120.0
 	assert momentum.unitsForMovement(-27.5, 55) == -60.0
+
+
+def test_horizontal_units_are_negated():
+	assert momentum.unitsForMovement(-55, 55, isVertical=False) == 120.0
+	assert momentum.unitsForMovement(55, 55, isVertical=False) == -120.0
+
+
+def test_wheel_sign_moves_content_with_the_fingers():
+	assert momentum.wheelDeltaSign(-100) == -1
+	assert momentum.wheelDeltaSign(100) == 1
+	assert momentum.wheelDeltaSign(-100, isVertical=False) == 1
+	assert momentum.wheelDeltaSign(100, isVertical=False) == -1
+
+
+def test_axis_stays_undecided_below_the_threshold():
+	assert momentum.lockAxis(0, 0) is None
+	assert momentum.lockAxis(3, -5) is None
+	assert momentum.lockAxis(
+		momentum.AXIS_LOCK_THRESHOLD_PX - 1,
+		-(momentum.AXIS_LOCK_THRESHOLD_PX - 1),
+	) is None
+
+
+def test_axis_lock_picks_the_dominant_direction():
+	assert momentum.lockAxis(40, 5) == momentum.AXIS_X
+	assert momentum.lockAxis(-40, 5) == momentum.AXIS_X
+	assert momentum.lockAxis(5, -40) == momentum.AXIS_Y
+	assert momentum.lockAxis(5, 40) == momentum.AXIS_Y

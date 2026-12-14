@@ -23,15 +23,56 @@ DECAY = 1.8
 #: Wheel delta units per notch, as defined by Windows.
 WHEEL_DELTA_UNITS = 120
 
+#: Finger movement in pixels after which the dominant axis of a gesture wins.
+AXIS_LOCK_THRESHOLD_PX = 12.0
 
-def unitsForMovement(deltaPixels, pixelsPerTick=55.0):
+#: Axis names used for the per-session axis lock.
+AXIS_X = "x"
+AXIS_Y = "y"
+
+
+def unitsForMovement(deltaPixels, pixelsPerTick=55.0, isVertical=True):
 	"""Convert a finger movement in pixels into wheel delta units.
 
-	Negative input (fingers moving up) yields negative units, which scroll the
-	content forward, matching the behaviour of a touch screen.
+	The returned units move the content with the fingers. For the vertical
+	axis, negative input (fingers moving up) yields negative units, which
+	scroll the content forward. The horizontal wheel is defined the other way
+	round, so horizontal units are negated.
 	"""
 	pixels = max(1.0, float(pixelsPerTick))
-	return float(deltaPixels) / pixels * WHEEL_DELTA_UNITS
+	units = float(deltaPixels) / pixels * WHEEL_DELTA_UNITS
+	return units if isVertical else -units
+
+
+def wheelDeltaSign(velocityPxPerSecond, isVertical=True):
+	"""Return the wheel delta sign that moves the content with the fingers.
+
+	:param velocityPxPerSecond: Velocity of the fingers, signed.
+	:param isVertical: Whether the movement happens on the vertical axis.
+	:return: -1 or 1.
+	"""
+	negative = float(velocityPxPerSecond) < 0
+	if isVertical:
+		return -1 if negative else 1
+	return 1 if negative else -1
+
+
+def lockAxis(deltaX, deltaY, threshold=AXIS_LOCK_THRESHOLD_PX):
+	"""Return the axis a gesture is scrolling on, or None while undecided.
+
+	The axis is locked once one direction has passed the threshold, so that a
+	slightly diagonal flick does not scroll both ways at once.
+
+	:param deltaX: Horizontal movement since the gesture started, in pixels.
+	:param deltaY: Vertical movement since the gesture started, in pixels.
+	:param threshold: Movement needed before an axis is chosen, in pixels.
+	:return: ``"x"``, ``"y"`` or None.
+	"""
+	x = abs(float(deltaX))
+	y = abs(float(deltaY))
+	if max(x, y) < float(threshold):
+		return None
+	return AXIS_X if x > y else AXIS_Y
 
 
 def ticksForVelocity(velocityPxPerSecond, speedPercent=100.0, maxTicks=15.0):

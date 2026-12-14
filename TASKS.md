@@ -33,9 +33,22 @@
 - 2026-11-24: 0.2.7: Narrator handover removed at user request. On lock: touch
   released so Windows handles the swipe and PIN pad; no speech at the PIN
   field by design. Narrator no longer started.
+- 2026-12-13: 0.3.0: sideways scrolling. Both axes are followed live, the axis
+  is locked per gesture after 12 px, horizontal flicks and the sequences ending
+  left/right are bound, horizontal glide reuses the momentum math. New settings
+  "horizontal" and "horizontalInvert" (for devices where the direction is
+  wrong). With "horizontal" off, left/right flicks are no longer swallowed.
 
 ## Open
 
+- Test sideways scrolling on the ThinkPad L13 Yoga: Brave (wide table, code
+  block), Explorer, Settings. Check whether the direction is right and whether
+  "horizontalInvert" is needed.
+- Check which apps ignore `MOUSEEVENTF_HWHEEL`; if too many, offer a Shift+wheel
+  fallback for the horizontal axis.
+- Word navigation on touch: two-finger left/right now scrolls sideways. Decide
+  whether word navigation should move to another gesture, for example
+  three-finger left/right, and record the choice in the NVDATouch folder.
 - Test on the ThinkPad L13 Yoga: Brave, File Explorer, Settings, Telegram, including the screen edges for exploration.
 - Verify the logged velocity and tick count and tune `PIXELS_PER_TICK` and `followPixelsPerTick`.
 - Check whether Brave honours partial wheel deltas; if not, use the full notch option.

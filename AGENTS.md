@@ -21,6 +21,9 @@ Python's `markdown` module for the readme HTML.
 
 - `addon/globalPlugins/naturalTwoFingerScrolling/__init__.py` - plugin,
   gesture scripts, settings panel and animation loop.
+- `addon/globalPlugins/naturalTwoFingerScrolling/touchhook.py` - wraps the
+  touch tracker for live following on both axes, with a per-session axis lock,
+  and swallows NVDA's two-finger movement gestures.
 - `addon/globalPlugins/naturalTwoFingerScrolling/momentum.py` - pure math,
   no NVDA imports, covered by tests.
 - `addon/locale/<lang>/LC_MESSAGES/nvda.po` - translations, tracked in git.
@@ -61,3 +64,9 @@ ownCloud and is used to roll the setup out to other touch devices via
   pointer is moved to the touch point.
 - Partial wheel deltas are honoured by Chromium and most Win32 apps; the
   "full notches" option covers applications that are not.
+- The horizontal axis uses `MOUSEEVENTF_HWHEEL`. Browsers, Explorer and many
+  other apps honour it; several text editors ignore it and would need
+  Shift+vertical wheel instead.
+- The axis is locked per gesture after `momentum.AXIS_LOCK_THRESHOLD_PX`, so
+  diagonal flicks scroll one axis only. With `horizontal` off, the horizontal
+  flicks are no longer swallowed, so NVDA keeps its own actions for them.

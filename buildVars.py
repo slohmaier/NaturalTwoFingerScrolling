@@ -25,12 +25,12 @@ addon_info = {
 	# Translators: Long description to be shown for this add-on on add-on information from add-ons manager
 	"addon_description": _(
 		"""Momentum scrolling with two fingers on a touch screen.
-Flick up or down with two fingers to scroll the content under your fingers.
+Flick up, down, left or right with two fingers to scroll the content under your fingers.
 The scroll speed follows the flick speed and the content keeps gliding briefly
 after your fingers leave the screen, similar to a phone or tablet."""
 	),
 	# version
-	"addon_version": "0.2.7",
+	"addon_version": "0.3.0",
 	# Author(s)
 	"addon_author": "Stefan Lohmaier <stefan@slohmaier.de>",
 	# URL for the add-on documentation support

@@ -94,6 +94,14 @@ msgstr "Der Inhalt folgt den zwei Fingern während der Bewegung"
 msgid "Pixels per wheel tick while following:"
 msgstr "Pixel pro Mausradstufe beim Folgen:"
 
+#. Translators: Check box to enable sideways scrolling with two fingers.
+msgid "Also scroll sideways with two fingers"
+msgstr "Auch seitwärts mit zwei Fingern scrollen"
+
+#. Translators: Check box to reverse the sideways scrolling direction.
+msgid "Reverse the sideways scrolling direction"
+msgstr "Seitwärts-Scrollrichtung umkehren"
+
 #. Translators: Description of the sequential two finger gesture ending in a downward flick.
 #: addon\globalPlugins\naturalTwoFingerScrolling\__init__.py:362
 msgid ""
@@ -107,6 +115,26 @@ msgid ""
 "Scrolls the content under the fingers forward after a quick two finger flick "
 "sequence"
 msgstr "Scrollt den Inhalt unter den Fingern nach einem schnellen Zwei-Finger-Wisch vorwärts"
+
+#. Translators: Description of the two finger flick to the left.
+msgid "Scrolls the content under the fingers to the left, with momentum"
+msgstr "Scrollt den Inhalt unter den Fingern mit Schwung nach links"
+
+#. Translators: Description of the two finger flick to the right.
+msgid "Scrolls the content under the fingers to the right, with momentum"
+msgstr "Scrollt den Inhalt unter den Fingern mit Schwung nach rechts"
+
+#. Translators: Description of the sequential two finger gesture ending in a flick to the left.
+msgid ""
+"Scrolls the content under the fingers to the left after a quick two finger "
+"flick sequence"
+msgstr "Scrollt den Inhalt unter den Fingern nach einem schnellen Zwei-Finger-Wisch nach links"
+
+#. Translators: Description of the sequential two finger gesture ending in a flick to the right.
+msgid ""
+"Scrolls the content under the fingers to the right after a quick two finger "
+"flick sequence"
+msgstr "Scrollt den Inhalt unter den Fingern nach einem schnellen Zwei-Finger-Wisch nach rechts"
 
 #. Translators: Description of the double tap activation with click fallback.
 #: addon\globalPlugins\naturalTwoFingerScrolling\__init__.py:400
@@ -135,14 +163,15 @@ msgstr "Öffnet das Kontextmenü an der berührten Stelle"
 #: buildVars.py:27
 msgid ""
 "Momentum scrolling with two fingers on a touch screen.\n"
-"Flick up or down with two fingers to scroll the content under your fingers.\n"
+"Flick up, down, left or right with two fingers to scroll the content under "
+"your fingers.\n"
 "The scroll speed follows the flick speed and the content keeps gliding "
 "briefly\n"
 "after your fingers leave the screen, similar to a phone or tablet."
 msgstr ""
 "Schwungvolles Scrollen mit zwei Fingern auf einem Touchscreen.\n"
-"Wischen Sie mit zwei Fingern nach oben oder unten, um den Inhalt unter Ihren "
-"Fingern zu scrollen.\n"
+"Wischen Sie mit zwei Fingern nach oben, unten, links oder rechts, um den "
+"Inhalt unter Ihren Fingern zu scrollen.\n"
 "Die Scrollgeschwindigkeit folgt der Wischgeschwindigkeit, und der Inhalt "
-"gleitet nach dem Abheben der Finger kurz weiter, ähnlich wie bei einem "
-"Telefon oder Tablet."
+"gleitet nach dem Abheben der Finger kurz weiter\n"
+"ähnlich wie bei einem Telefon oder Tablet."
