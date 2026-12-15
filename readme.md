@@ -100,6 +100,12 @@ in `addon/locale/<language>/LC_MESSAGES/nvda.po`; the `.mo` files and the
 translated `manifest.ini` are generated during the build and are not tracked
 in git.
 
+Translations are managed through the NVDA community Crowdin project. The
+`Crowdin l10n` workflow (`.github/workflows/crowdinL10n.yml`) runs weekly,
+uploads the gettext template, exports translations that reach the minimum
+translation percentage and commits the updated locale and documentation files.
+It requires the `CROWDIN_TOKEN` repository secret.
+
 ## License
 
 GNU General Public License version 2 or later, see `COPYING.txt`.

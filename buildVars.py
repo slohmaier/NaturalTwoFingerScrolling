@@ -29,6 +29,12 @@ Flick up, down, left or right with two fingers to scroll the content under your 
 The scroll speed follows the flick speed and the content keeps gliding briefly
 after your fingers leave the screen, similar to a phone or tablet."""
 	),
+	# Add-on changelog
+	# Translators: Changelog shown for this add-on in the add-on store.
+	"addon_changelog": _("""0.3.0: Sideways scrolling with two fingers, axis lock per gesture, and new settings for the horizontal axis.
+0.2.7: Touch is released on the lock screen so Windows handles the swipe and PIN pad; no Narrator handover.
+0.2.1: Double tap activation with click fallback and double tap and hold for the context menu.
+0.2.0: First release with live two-finger following and momentum glide."""),
 	# version
 	"addon_version": "0.3.0",
 	# Author(s)

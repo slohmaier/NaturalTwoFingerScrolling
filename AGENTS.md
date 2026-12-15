@@ -27,6 +27,8 @@ Python's `markdown` module for the readme HTML.
 - `addon/globalPlugins/naturalTwoFingerScrolling/momentum.py` - pure math,
   no NVDA imports, covered by tests.
 - `addon/locale/<lang>/LC_MESSAGES/nvda.po` - translations, tracked in git.
+  Crowdin sync runs weekly via `.github/workflows/crowdinL10n.yml` and needs
+  the `CROWDIN_TOKEN` repository secret.
 - `buildVars.py` - add-on metadata and the list of source files.
 - Generated and git-ignored: `.mo`, `.html`, generated `.ini`, `.nvda-addon`.
 

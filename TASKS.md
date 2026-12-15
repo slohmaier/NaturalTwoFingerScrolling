@@ -44,9 +44,16 @@
   decision: leave it, no Shift+wheel or UIA fallback.
 - 2026-12-14: Published release v0.3.0 with the packaged add-on attached:
   https://github.com/slohmaier/NaturalTwoFingerScrolling/releases/tag/v0.3.0
+- 2026-12-15: Added Crowdin l10n integration (workflow, scripts, pyproject.toml,
+  `.python-version`) and the `addon_changelog` manifest field, matching
+  LangDetectSpeech.
 
 ## Open
 
+- Translations: register the add-on in the Crowdin l10n project and add the
+  `CROWDIN_TOKEN` repository secret so the weekly `Crowdin l10n` workflow can
+  sync translations. Re-enable the workflow in GitHub Actions if it is disabled
+  after 60 days without repository activity.
 - Test which other apps honour the horizontal wheel (Brave works). Keep the
   add-on docs in step with the results.
 - Word navigation on touch: two-finger left/right now scrolls sideways. Decide
