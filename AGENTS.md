@@ -26,6 +26,13 @@ Python's `markdown` module for the readme HTML.
   and swallows NVDA's two-finger movement gestures.
 - `addon/globalPlugins/naturalTwoFingerScrolling/momentum.py` - pure math,
   no NVDA imports, covered by tests.
+- `addon/globalPlugins/naturalTwoFingerScrolling/indicator.py` - scroll
+  position tone frequency mapping (same formula as NVDA's progress bar beep),
+  pure, no NVDA imports, covered by tests. Sound is played with `tones.beep`.
+- First load: `GlobalPlugin` shows a one-time non-modal
+  `gui.message.MessageDialog` about the two-finger gestures it takes over,
+  recorded in the config key `shownFirstRunNotice`. Uses a read-only text
+  control instead of the default `wx.StaticText` so the text can take focus.
 - `addon/locale/<lang>/LC_MESSAGES/nvda.po` - translations, tracked in git.
   Crowdin sync runs weekly via `.github/workflows/crowdinL10n.yml` and needs
   the `CROWDIN_TOKEN` repository secret.

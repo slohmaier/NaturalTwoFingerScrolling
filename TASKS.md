@@ -47,8 +47,21 @@
 - 2026-12-15: Added Crowdin l10n integration (workflow, scripts, pyproject.toml,
   `.python-version`) and the `addon_changelog` manifest field, matching
   LangDetectSpeech.
+- 2026-12-17: 0.4.0: scroll position tone, on by default. During scrolling and
+  at the end a short tone plays (at most every 250 ms) whose pitch follows the
+  scroll position, using exactly NVDA's progress bar beep: `tones.beep` with
+  length 40 ms and `beepMinHZ * 2 ** (percent / 25)` (110 to 1760 Hz with the
+  default minimum). Position is read from the UIA ScrollPattern of the object
+  under the touch point. Pure math in `indicator.py` with tests; setting
+  `scrollIndicator`.
+- 2026-12-21: One-time dialog on first load about the two-finger gestures
+  taken over (review modes, word navigation), saved with the config flag
+  `shownFirstRunNotice` so it is shown only once per profile.
 
 ## Open
+
+- Test the scroll position tone on the Yoga in Brave, File Explorer and
+  Settings; tune base frequency, tone length and amplitude if needed.
 
 - Translations: register the add-on in the Crowdin l10n project and add the
   `CROWDIN_TOKEN` repository secret so the weekly `Crowdin l10n` workflow can

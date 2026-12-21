@@ -83,12 +83,13 @@ _MIN_SEND_INTERVAL = 0.008
 class TouchHook:
 	"""Wraps NVDA's touch layer to provide live two-finger scrolling."""
 
-	def __init__(self, isEnabled, getPixelsPerTick, getHorizontalSign, onStart, onLift):
+	def __init__(self, isEnabled, getPixelsPerTick, getHorizontalSign, onStart, onLift, onScroll=None):
 		self._isEnabled = isEnabled
 		self._getPixelsPerTick = getPixelsPerTick
 		self._getHorizontalSign = getHorizontalSign
 		self._onStart = onStart
 		self._onLift = onLift
+		self._onScroll = onScroll
 		self._originalUpdate = None
 		self._originalExecuteGesture = None
 		self._installed = False
@@ -283,6 +284,12 @@ class TouchHook:
 			mouseHandler.scrollMouseWheel(wheelDelta, isVertical=isVertical)
 		except Exception:
 			log.exception("NaturalScrolling: could not send a wheel event")
+			return
+		if self._onScroll is not None:
+			try:
+				self._onScroll(isVertical)
+			except Exception:
+				log.exception("NaturalScrolling: scroll callback failed")
 
 	def _endSession(self):
 		session, self._session = self._session, None

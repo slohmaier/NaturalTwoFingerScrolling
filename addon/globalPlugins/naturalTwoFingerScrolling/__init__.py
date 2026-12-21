@@ -4,6 +4,8 @@
 # This file is covered by the GNU General Public License.
 # See the file COPYING.txt for more details.
 
+import time
+
 import addonHandler
 
 addonHandler.initTranslation()
@@ -14,8 +16,10 @@ import core
 import globalPluginHandler
 import gui
 import gui.guiHelper
+import gui.message
 import inputCore
 import mouseHandler
+import tones
 import touchHandler
 import ui
 import winUser
@@ -26,6 +30,7 @@ from scriptHandler import script
 from utils import security
 from utils.security import objectBelowLockScreenAndWindowsIsLocked
 
+from . import indicator
 from . import momentum
 from . import touchhook
 
@@ -42,6 +47,8 @@ CONFIG_SPEC = {
 	"followPixelsPerTick": "integer(20, 200, default=55)",
 	"horizontal": "boolean(default=True)",
 	"horizontalInvert": "boolean(default=False)",
+	"scrollIndicator": "boolean(default=True)",
+	"shownFirstRunNotice": "boolean(default=False)",
 }
 
 #: Translation context for the script category, matches NVDA's built-in one.
@@ -84,6 +91,42 @@ _SEQUENTIAL_END_RIGHT = tuple(
 	for mode in _MODES
 	for action in ("flickupthenright", "flickdownthenright", "flickleftthenright")
 )
+
+
+def _scrollPercentFromElement(element, isVertical):
+	"""Return the scroll position of a UIA element in percent, or None."""
+	try:
+		from comInterfaces import UIAutomationClient as UIA
+	except ImportError:
+		try:
+			from comtypes.gen import UIAutomationClient as UIA
+		except ImportError:
+			return None
+	try:
+		pattern = element.GetCurrentPattern(UIA.UIA_ScrollPatternId)
+	except Exception:
+		return None
+	if not pattern:
+		return None
+	try:
+		scrollPattern = pattern.QueryInterface(UIA.IUIAutomationScrollPattern)
+		scrollable = (
+			scrollPattern.CurrentVerticallyScrollable
+			if isVertical
+			else scrollPattern.CurrentHorizontallyScrollable
+		)
+		if not scrollable:
+			return None
+		percent = (
+			scrollPattern.CurrentVerticalScrollPercent
+			if isVertical
+			else scrollPattern.CurrentHorizontalScrollPercent
+		)
+	except Exception:
+		return None
+	if percent is None or percent < 0 or percent > 100:
+		return None
+	return float(percent)
 
 
 def _fingerVelocity(gesture):
@@ -200,6 +243,15 @@ class NaturalScrollingPanel(SettingsPanel):
 		)
 		self.horizontalInvertCheckBox.SetValue(settings["horizontalInvert"])
 
+		# Translators: Check box to play a tone while scrolling whose pitch reflects the scroll position.
+		self.scrollIndicatorCheckBox = helper.addItem(
+			wx.CheckBox(
+				self,
+				label=_("Play a scroll position tone while scrolling"),
+			),
+		)
+		self.scrollIndicatorCheckBox.SetValue(settings["scrollIndicator"])
+
 	def onSave(self):
 		settings = config.conf[ADDON_SECTION]
 		settings["direction"] = _DIRECTION_KEYS[self.directionChoice.GetSelection()]
@@ -210,6 +262,68 @@ class NaturalScrollingPanel(SettingsPanel):
 		settings["followPixelsPerTick"] = self.followPixelsControl.GetValue()
 		settings["horizontal"] = self.horizontalCheckBox.GetValue()
 		settings["horizontalInvert"] = self.horizontalInvertCheckBox.GetValue()
+		settings["scrollIndicator"] = self.scrollIndicatorCheckBox.GetValue()
+
+
+class FirstRunNoticeDialog(gui.message.MessageDialog):
+	"""Non-modal NVDA message dialog with a focusable, read-only text block."""
+
+	def __init__(self, parent, text):
+		self._messageText = text
+		super().__init__(
+			parent,
+			text,
+			title=_("Natural 2-finger scrolling"),
+			buttons=(gui.message.DefaultButton.OK,),
+		)
+		self.setFallbackAction(gui.message.ReturnCode.OK)
+		self.Bind(wx.EVT_CHAR_HOOK, self._onCharHook)
+
+	def _createMessageControl(self):
+		control = wx.TextCtrl(
+			self,
+			value="",
+			style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_NO_VSCROLL | wx.BORDER_NONE,
+		)
+		control.SetBackgroundColour(self.GetBackgroundColour())
+		control.SetForegroundColour(self.GetForegroundColour())
+		control.SetMinSize(wx.Size(300, 150))
+		control.Bind(wx.EVT_SET_FOCUS, self._onMessageFocus)
+		return control
+
+	def _wrapMessageControl(self):
+		pass
+
+	def setMessage(self, message):
+		self._messageControl.SetValue(message)
+		self._isLayoutFullyRealized = False
+		return self
+
+	def _onCharHook(self, event):
+		if event.GetKeyCode() == wx.WXK_TAB and self._messageControl.HasFocus():
+			button = self.FindWindow(wx.ID_OK)
+			if button is not None:
+				button.SetFocus()
+			return
+		event.Skip()
+
+	def _onMessageFocus(self, event):
+		event.Skip()
+		core.callLater(150, self._announceText)
+
+	def _announceText(self):
+		# NVDA reads only the current line of a multiline edit control on focus,
+		# so speak the full message after the focus event has been handled.
+		try:
+			if self._messageControl.HasFocus():
+				ui.message(self._messageText)
+		except Exception:
+			pass
+
+	def _onShowEvent(self, event):
+		super()._onShowEvent(event)
+		self._messageControl.SetFocus()
+		self._messageControl.SetInsertionPoint(0)
 
 
 class GlobalPlugin(globalPluginHandler.GlobalPlugin):
@@ -226,17 +340,23 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._restorePosition = None
 		self._touchReleasedForLock = False
 		self._lockPollGeneration = 0
+		self._scrollPoint = None
+		self._indicatorLastPlayed = 0.0
+		self._indicatorLastPercent = None
+		self._indicatorToken = 0
 		self._hook = touchhook.TouchHook(
 			isEnabled=lambda: config.conf[ADDON_SECTION]["follow"],
 			getPixelsPerTick=lambda: config.conf[ADDON_SECTION]["followPixelsPerTick"],
 			getHorizontalSign=self._horizontalSign,
 			onStart=self._onTouchStart,
 			onLift=self._onTouchLift,
+			onScroll=self._onFollowScroll,
 		)
 		self._hook.install()
 		security.post_sessionLockStateChanged.register(self._onSessionLockStateChanged)
 		inputCore.decide_executeGesture.register(self._onGesture)
 		NVDASettingsDialog.categoryClasses.append(NaturalScrollingPanel)
+		core.callLater(1000, self._showFirstRunNotice)
 
 	def terminate(self):
 		security.post_sessionLockStateChanged.unregister(self._onSessionLockStateChanged)
@@ -250,6 +370,31 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except ValueError:
 			pass
 		super().terminate()
+
+	def _showFirstRunNotice(self):
+		# Called on the main thread shortly after startup.
+		if self._hook is None:
+			return
+		try:
+			settings = config.conf[ADDON_SECTION]
+			if settings["shownFirstRunNotice"]:
+				return
+			settings["shownFirstRunNotice"] = True
+			try:
+				config.conf.save()
+			except Exception:
+				log.debugWarning("NaturalScrolling: could not save the first-run flag", exc_info=True)
+			# Translators: First-run notice shown once when the add-on loads.
+			text = _(
+				"Natural 2-finger scrolling is active. Two-finger flicks now scroll the content "
+				"and no longer switch review modes or navigate by word. You can change or disable "
+				"this in NVDA settings under Natural 2-finger scrolling.",
+			)
+			parent = gui.mainFrame if gui.mainFrame else None
+			dialog = FirstRunNoticeDialog(parent, text)
+			dialog.Show()
+		except Exception:
+			log.debugWarning("NaturalScrolling: could not show the first-run notice", exc_info=True)
 
 	def _onSessionLockStateChanged(self, isNowLocked):
 		"""Release touch while the session is locked and restore it afterwards.
@@ -285,8 +430,89 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	def _cancelAnimation(self):
 		self._generation += 1
+		self._indicatorToken += 1
 		self._steps = []
 		self._restorePointer()
+
+	def _resetIndicator(self, x, y):
+		self._scrollPoint = (int(x), int(y))
+		self._indicatorLastPlayed = 0.0
+		self._indicatorLastPercent = None
+		self._indicatorToken += 1
+
+	def _onFollowScroll(self, isVertical):
+		# Called from the touch thread after a wheel event while following.
+		if not config.conf[ADDON_SECTION]["scrollIndicator"]:
+			return
+		core.callLater(0, self._indicatorTick, isVertical)
+
+	def _scrollPercentAt(self, isVertical):
+		point = self._scrollPoint
+		if point is None:
+			return None
+		try:
+			obj = api.getDesktopObject().objectFromPoint(point[0], point[1])
+		except Exception:
+			log.debugWarning("NaturalScrolling: could not get the object at the touch point", exc_info=True)
+			return None
+		while obj is not None:
+			try:
+				element = getattr(obj, "UIAElement", None)
+				if element is not None:
+					percent = _scrollPercentFromElement(element, isVertical)
+					if percent is not None:
+						return percent
+				obj = obj.parent
+			except Exception:
+				log.debug("NaturalScrolling: scroll position lookup failed", exc_info=True)
+				return None
+		return None
+
+	def _playIndicatorTone(self, percent):
+		try:
+			minHz = config.conf["presentation"]["progressBarUpdates"]["beepMinHZ"]
+		except Exception:
+			minHz = indicator.PROGRESS_BEEP_MIN_HZ
+		try:
+			tones.beep(indicator.frequencyForPercent(percent, minHz=minHz), indicator.DURATION_MS)
+			log.debug("NaturalScrolling: indicator tone at %.1f percent" % percent)
+			return True
+		except Exception:
+			log.debugWarning("NaturalScrolling: could not play the indicator tone", exc_info=True)
+			return False
+
+	def _indicatorTick(self, isVertical, force=False):
+		point = self._scrollPoint
+		if point is None:
+			return
+		if not config.conf[ADDON_SECTION]["scrollIndicator"]:
+			return
+		now = time.monotonic()
+		if not force and (now - self._indicatorLastPlayed) * 1000.0 < indicator.MIN_INTERVAL_MS:
+			return
+		percent = self._scrollPercentAt(isVertical)
+		if percent is None:
+			return
+		if self._indicatorLastPercent is not None and abs(percent - self._indicatorLastPercent) < 0.01:
+			return
+		self._indicatorToken += 1
+		if self._playIndicatorTone(percent):
+			self._indicatorLastPercent = percent
+			self._indicatorLastPlayed = time.monotonic()
+
+	def _scheduleFinalIndicator(self, isVertical):
+		if not config.conf[ADDON_SECTION]["scrollIndicator"]:
+			return
+		self._indicatorToken += 1
+		token = self._indicatorToken
+		elapsedMs = (time.monotonic() - self._indicatorLastPlayed) * 1000.0
+		delayMs = max(0, int(indicator.MIN_INTERVAL_MS - elapsedMs))
+		core.callLater(delayMs, self._finalIndicator, token, isVertical)
+
+	def _finalIndicator(self, token, isVertical):
+		if token != self._indicatorToken:
+			return
+		self._indicatorTick(isVertical, force=True)
 
 	def _horizontalSign(self):
 		"""Return 0 when sideways scrolling is off, else the direction sign."""
@@ -320,6 +546,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def _onTouchStart(self, x, y):
 		# Called from the touch thread when a two-finger session begins.
 		self._cancelAnimation()
+		self._resetIndicator(x, y)
 		self._movePointer(int(x), int(y))
 		log.info(
 			"NaturalScrolling: follow start pointer=(%d,%d) px/tick=%d"
@@ -333,10 +560,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def _startGlideFromLift(self, axis, velocity):
 		isVertical = axis != momentum.AXIS_X
 		if not isVertical and not self._horizontalSign():
+			self._scheduleFinalIndicator(isVertical)
 			return
 		# A tap or a very slow release should not produce momentum.
 		if abs(velocity) < 80:
 			log.debug("NaturalScrolling: lift too slow for a glide (%.0f px/s)" % abs(velocity))
+			self._scheduleFinalIndicator(isVertical)
 			return
 		settings = config.conf[ADDON_SECTION]
 		totalTicks = momentum.ticksForVelocity(
@@ -383,6 +612,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		sign = -1 if forward else 1
 		self._movePointer(gesture.x, gesture.y)
 		self._logGesture(gesture, "vertical", velocityY, totalTicks)
+		self._resetIndicator(gesture.x, gesture.y)
 		self._startGlide(totalTicks, sign, isVertical=True)
 
 	def _scrollHorizontal(self, gesture, toLeft, fixedTicks=None):
@@ -404,6 +634,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		sign = (1 if toLeft else -1) * directionSign
 		self._movePointer(gesture.x, gesture.y)
 		self._logGesture(gesture, "horizontal", velocityX, totalTicks)
+		self._resetIndicator(gesture.x, gesture.y)
 		self._startGlide(totalTicks, sign, isVertical=False)
 
 	def _logGesture(self, gesture, axisName, velocity, totalTicks):
@@ -438,6 +669,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				log.exception("Could not send a wheel event")
 				self._cancelAnimation()
 				return
+			self._indicatorTick(self._isVertical)
 		if self._stepIndex < len(self._steps):
 			core.callLater(momentum.INTERVAL_MS, self._step, generation)
 		else:
@@ -452,6 +684,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._steps = []
 		self._pendingDelta = 0.0
 		self._restorePointer()
+		self._scheduleFinalIndicator(self._isVertical)
 
 	@script(
 		# Translators: Description of the two finger flick up gesture.

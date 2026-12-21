@@ -19,6 +19,12 @@ slightly diagonal flick does not scroll two ways at once.
 If the wrapping is unavailable, for example after a future NVDA change, the
 add-on falls back to scrolling after the finished flick.
 
+On first load the add-on shows a one-time non-modal message dialog explaining
+that two-finger flicks now scroll and no longer switch review modes or
+navigate by word. The text block has focus when the dialog opens and is read
+by NVDA; Tab moves to the OK button. The notice is recorded in the
+configuration and is not repeated.
+
 ## Download
 
 The latest packaged add-on is attached to the releases:
@@ -55,6 +61,13 @@ The add-on adds a category "Natural 2-finger scrolling" to NVDA's settings:
 - Also scroll sideways with two fingers: turns the horizontal axis on or off.
 - Reverse the sideways scrolling direction: for devices or applications where
   sideways scrolling runs the wrong way.
+- Play a scroll position tone while scrolling: on by default. It uses the same
+  beep as NVDA's progress bar and the same pitch mapping, `beep minimum
+  frequency * 2 ** (percent / 25)`: with the default minimum of 110 Hz that is
+  110 Hz at the top, 440 Hz in the centre and 1760 Hz at the bottom. A tone
+  plays during scrolling, at most every 250 ms, and a final tone sounds when
+  scrolling stops. Applications that do not expose their scroll position
+  through UI Automation stay silent.
 
 ## Interaction with NVDA
 
