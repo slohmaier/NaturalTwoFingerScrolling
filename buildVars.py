@@ -31,13 +31,14 @@ after your fingers leave the screen, similar to a phone or tablet."""
 	),
 	# Add-on changelog
 	# Translators: Changelog shown for this add-on in the add-on store.
-	"addon_changelog": _("""0.4.0: Scroll position tone while scrolling, with the same beep and pitch mapping as NVDA's progress bar, on by default in the add-on settings. One-time notice dialog on first load about the taken-over two-finger gestures.
+	"addon_changelog": _("""0.5.0: Pinch to zoom with Ctrl+wheel, synthetic two-finger tap and tap-and-hold gestures, and a startup warning when swallowed gestures are bound in NVDA.
+0.4.0: Scroll position tone while scrolling, with the same beep and pitch mapping as NVDA's progress bar, on by default in the add-on settings. One-time notice dialog on first load about the taken-over two-finger gestures.
 0.3.0: Sideways scrolling with two fingers, axis lock per gesture, and new settings for the horizontal axis.
 0.2.7: Touch is released on the lock screen so Windows handles the swipe and PIN pad; no Narrator handover.
 0.2.1: Double tap activation with click fallback and double tap and hold for the context menu.
 0.2.0: First release with live two-finger following and momentum glide."""),
 	# version
-	"addon_version": "0.4.0",
+	"addon_version": "0.5.0",
 	# Author(s)
 	"addon_author": "Stefan Lohmaier <stefan@slohmaier.de>",
 	# URL for the add-on documentation support

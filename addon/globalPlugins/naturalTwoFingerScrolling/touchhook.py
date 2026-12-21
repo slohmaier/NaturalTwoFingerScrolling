@@ -4,23 +4,23 @@
 # This file is covered by the GNU General Public License.
 # See the file COPYING.txt for more details.
 
-"""Live follow layer for two-finger scrolling.
+"""Live follow layer for two-finger scrolling, pinch zoom and taps.
 
 This module wraps two NVDA methods:
 
 - ``touchTracker.TrackerManager.update`` to observe the raw finger positions
-  while the fingers are on the screen, so the content can follow them.
+  while the fingers are on the screen, so the content can follow them, pinches
+  can zoom, and two-finger taps can be detected.
 - ``inputCore.InputManager.executeGesture`` to swallow NVDA's own two-finger
-  movement gestures, so review mode cycling and document navigation do not
-  run while our scrolling owns those fingers.
+  gestures that the add-on handles itself: flicks and holds, pinch while pinch
+  zoom is on, and taps and tap-and-hold which are re-emitted synthetically.
 
-Both axes are followed. The dominant axis is locked once the fingers have
-moved far enough, so a slightly diagonal flick does not scroll two ways at
-once.
-
-Taps and plurals (two-finger tap, two-finger double tap) are not swallowed.
+Both scroll axes are followed. The dominant axis is locked once the fingers
+have moved far enough, so a slightly diagonal flick does not scroll two ways at
+once. A pinch is locked before the axis when the finger distance changes first.
 """
 
+import threading
 import time
 
 import core
@@ -32,6 +32,8 @@ import winUser
 from logHandler import log
 
 from . import momentum
+from . import pinch
+from . import taps
 
 _MOVEMENT_ACTIONS = frozenset(
 	{
@@ -76,25 +78,62 @@ _HORIZONTAL_ACTIONS = frozenset(
 #: Movement actions whose outcome is vertical.
 _VERTICAL_ACTIONS = _MOVEMENT_ACTIONS - _HORIZONTAL_ACTIONS
 
+_PINCH_ACTIONS = frozenset(
+	action
+	for action in (
+		getattr(touchTracker.TouchAction, "PINCH_IN", None),
+		getattr(touchTracker.TouchAction, "PINCH_OUT", None),
+	)
+	if action is not None
+)
+
 #: Minimum time between two wheel events while following, in seconds.
 _MIN_SEND_INTERVAL = 0.008
 
+#: Minimum time between two zoom wheel events during a pinch, in seconds.
+_MIN_ZOOM_SEND_INTERVAL = 0.03
+
 
 class TouchHook:
-	"""Wraps NVDA's touch layer to provide live two-finger scrolling."""
+	"""Wraps NVDA's touch layer for scrolling, pinch zoom and synthetic taps."""
 
-	def __init__(self, isEnabled, getPixelsPerTick, getHorizontalSign, onStart, onLift, onScroll=None):
+	def __init__(
+		self,
+		isEnabled,
+		getPixelsPerTick,
+		getHorizontalSign,
+		isPinchZoomEnabled,
+		isZoomFullNotchesEnabled,
+		onDown,
+		onStart,
+		onLift,
+		onScroll,
+		onPinchStart,
+		onZoom,
+		onPinchEnd,
+		onTaps,
+	):
 		self._isEnabled = isEnabled
 		self._getPixelsPerTick = getPixelsPerTick
 		self._getHorizontalSign = getHorizontalSign
+		self._isPinchZoomEnabledCallback = isPinchZoomEnabled
+		self._isZoomFullNotchesEnabledCallback = isZoomFullNotchesEnabled
+		self._onDown = onDown
 		self._onStart = onStart
 		self._onLift = onLift
 		self._onScroll = onScroll
+		self._onPinchStart = onPinchStart
+		self._onZoom = onZoom
+		self._onPinchEnd = onPinchEnd
+		self._onTaps = onTaps
 		self._originalUpdate = None
 		self._originalExecuteGesture = None
 		self._installed = False
 		self._session = None
 		self._endedAt = 0.0
+		self._taps = taps.TapDetector()
+		self._tapLock = threading.Lock()
+		self._tapTimerToken = 0
 
 	def _isHorizontalEnabled(self):
 		try:
@@ -108,6 +147,20 @@ class TouchHook:
 			return -1 if self._getHorizontalSign() < 0 else 1
 		except Exception:
 			return 1
+
+	def _isPinchZoomEnabled(self):
+		try:
+			return bool(self._isPinchZoomEnabledCallback())
+		except Exception:
+			log.debugWarning("NaturalScrolling: could not read the pinch setting", exc_info=True)
+			return False
+
+	def _isZoomFullNotchesEnabled(self):
+		try:
+			return bool(self._isZoomFullNotchesEnabledCallback())
+		except Exception:
+			log.debugWarning("NaturalScrolling: could not read the zoom notch setting", exc_info=True)
+			return False
 
 	def install(self):
 		if self._installed:
@@ -124,7 +177,7 @@ class TouchHook:
 				completedTracker = manager.singleTouchTrackersByID.get(ID) if complete else None
 				result = originalUpdate(manager, ID, x, y, complete)
 				try:
-					hook._onUpdate(manager, complete, completedTracker)
+					hook._onUpdate(manager, ID, x, y, complete, completedTracker)
 				except Exception:
 					log.exception("NaturalScrolling: error while following touch")
 				return result
@@ -158,6 +211,20 @@ class TouchHook:
 			inputCore.InputManager.executeGesture = self._originalExecuteGesture
 			self._originalExecuteGesture = None
 		self._installed = False
+		with self._tapLock:
+			self._tapTimerToken += 1
+			self._taps.reset()
+
+	def sendGesture(self, gesture):
+		"""Execute a synthetic gesture through NVDA's original gesture handler."""
+		if self._originalExecuteGesture is None:
+			return
+		try:
+			self._originalExecuteGesture(inputCore.manager, gesture)
+		except inputCore.NoInputGestureAction:
+			pass
+		except Exception:
+			log.exception("NaturalScrolling: could not execute synthetic gesture")
 
 	def _shouldSwallow(self, gesture):
 		if not self._installed or not self._isEnabled():
@@ -165,6 +232,12 @@ class TouchHook:
 		if not isinstance(gesture, touchHandler.TouchInputGesture):
 			return False
 		tracker = gesture.tracker
+		action = tracker.action
+		if tracker.numFingers == 2:
+			if action in (touchTracker.TouchAction.TAP, touchTracker.TouchAction.TAP_AND_HOLD):
+				return True
+			if action in _PINCH_ACTIONS:
+				return self._isPinchZoomEnabled()
 		if tracker.actionCount > 1:
 			return False
 		actions = _MOVEMENT_ACTIONS if self._isHorizontalEnabled() else _VERTICAL_ACTIONS
@@ -173,18 +246,61 @@ class TouchHook:
 			# session, so a remaining finger cannot navigate or cancel the glide.
 			if (
 				tracker.numFingers == 1
-				and tracker.action in actions
+				and action in actions
 				and time.time() - self._endedAt < 0.4
 			):
 				return True
 			return False
-		return tracker.action in actions
+		return action in actions
 
-	def _onUpdate(self, manager, complete, completedTracker):
+	def _scheduleTapTimerLocked(self, now):
+		deadline = self._taps.nextDeadline()
+		self._tapTimerToken += 1
+		token = self._tapTimerToken
+		if deadline is None:
+			return
+		delayMs = max(0, int((deadline - now) * 1000.0) + 1)
+		core.callLater(delayMs, self._onTapTimer, token)
+
+	def _onTapTimer(self, token):
+		if not self._installed:
+			return
+		events = []
+		now = time.time()
+		with self._tapLock:
+			if token != self._tapTimerToken:
+				return
+			events = self._taps.tick(now)
+			self._scheduleTapTimerLocked(now)
+		if events:
+			core.callLater(0, self._dispatchTapEvents, events)
+
+	def _dispatchTapEvents(self, events):
+		if self._onTaps is not None:
+			try:
+				self._onTaps(events)
+			except Exception:
+				log.exception("NaturalScrolling: tap callback failed")
+
+	def _onUpdate(self, manager, ID, x, y, complete, completedTracker):
+		now = time.time()
 		if not self._isEnabled():
 			if self._session is not None:
 				self._endSession()
+			with self._tapLock:
+				self._tapTimerToken += 1
+				self._taps.reset()
 			return
+		events = []
+		with self._tapLock:
+			if complete:
+				events.extend(self._taps.up(ID, x, y, now))
+			else:
+				events.extend(self._taps.down(ID, x, y, now))
+			self._scheduleTapTimerLocked(now)
+			consumed = self._taps.contactConsumed
+		if events:
+			core.callLater(0, self._dispatchTapEvents, events)
 		if complete and completedTracker is not None and self._session is not None:
 			try:
 				velocityX, velocityY = completedTracker.getVelocity()
@@ -199,15 +315,14 @@ class TouchHook:
 			return
 		if len(activeTrackers) != 2:
 			if self._session is not None:
-				# One finger is still down or a third one joined; pause following
-				# until there are exactly two again.
 				self._session["lastX"] = None
 				self._session["lastY"] = None
 			return
-		averageX = sum(tracker.x for tracker in activeTrackers) / 2.0
-		averageY = sum(tracker.y for tracker in activeTrackers) / 2.0
+		averageX = (activeTrackers[0].x + activeTrackers[1].x) / 2.0
+		averageY = (activeTrackers[0].y + activeTrackers[1].y) / 2.0
 		if self._session is None:
 			self._session = {
+				"mode": None,
 				"axis": None,
 				"originX": averageX,
 				"originY": averageY,
@@ -219,65 +334,158 @@ class TouchHook:
 				"pixelsPerTick": max(1.0, float(self._getPixelsPerTick())),
 				"liftVelocitiesX": [],
 				"liftVelocitiesY": [],
+				"startDistance": pinch.distance(
+					activeTrackers[0].x,
+					activeTrackers[0].y,
+					activeTrackers[1].x,
+					activeTrackers[1].y,
+				),
+				"pinchStartDistance": 0.0,
+				"pinchAccumulator": None,
+				"pinchPointerX": None,
+				"pinchPointerY": None,
+				"lastZoomSend": 0.0,
 			}
-			try:
-				self._onStart(averageX, averageY)
-			except Exception:
-				log.exception("NaturalScrolling: start callback failed")
+			if self._onDown is not None:
+				try:
+					self._onDown(averageX, averageY)
+				except Exception:
+					log.exception("NaturalScrolling: down callback failed")
 			return
-		axis = self._session["axis"]
-		if axis is None:
-			axis = momentum.lockAxis(
-				averageX - self._session["originX"],
-				averageY - self._session["originY"],
+		session = self._session
+		if consumed:
+			session["mode"] = "taphold"
+			return
+		mode = session["mode"]
+		if mode == "taphold":
+			return
+		if mode is None:
+			dx = averageX - session["originX"]
+			dy = averageY - session["originY"]
+			currentDistance = pinch.distance(
+				activeTrackers[0].x,
+				activeTrackers[0].y,
+				activeTrackers[1].x,
+				activeTrackers[1].y,
 			)
+			distanceChange = abs(currentDistance - session["startDistance"])
+			if (
+				self._isPinchZoomEnabled()
+				and pinch.isPinchLock(session["startDistance"], currentDistance)
+				and distanceChange >= max(abs(dx), abs(dy))
+			):
+				session["mode"] = "pinch"
+				session["pinchStartDistance"] = session["startDistance"]
+				session["pinchAccumulator"] = pinch.PinchAccumulator(session["startDistance"])
+				midX, midY = pinch.midpoint(
+					activeTrackers[0].x,
+					activeTrackers[0].y,
+					activeTrackers[1].x,
+					activeTrackers[1].y,
+				)
+				session["pinchPointerX"] = midX
+				session["pinchPointerY"] = midY
+				if self._onPinchStart is not None:
+					try:
+						self._onPinchStart(midX, midY)
+					except Exception:
+						log.exception("NaturalScrolling: pinch start callback failed")
+				return
+			axis = momentum.lockAxis(dx, dy)
 			if axis is None:
 				return
-			self._session["axis"] = axis
-			self._session["lastX"] = averageX
-			self._session["lastY"] = averageY
+			session["mode"] = "scroll"
+			session["axis"] = axis
+			session["lastX"] = averageX
+			session["lastY"] = averageY
+			self._notifyStart(session["originX"], session["originY"])
 			return
+		if mode == "pinch":
+			currentDistance = pinch.distance(
+				activeTrackers[0].x,
+				activeTrackers[0].y,
+				activeTrackers[1].x,
+				activeTrackers[1].y,
+			)
+			accumulator = session["pinchAccumulator"]
+			accumulator.accumulate(currentDistance)
+			if now - session["lastZoomSend"] >= _MIN_ZOOM_SEND_INTERVAL:
+				wheelDelta = accumulator.take(
+					fullNotches=self._isZoomFullNotchesEnabled(),
+				)
+				if wheelDelta:
+					session["lastZoomSend"] = now
+					midX, midY = pinch.midpoint(
+						activeTrackers[0].x,
+						activeTrackers[0].y,
+						activeTrackers[1].x,
+						activeTrackers[1].y,
+					)
+					lastX = session["pinchPointerX"]
+					lastY = session["pinchPointerY"]
+					movePointer = (
+						lastX is None
+						or lastY is None
+						or pinch.distance(lastX, lastY, midX, midY) >= 8.0
+					)
+					if movePointer:
+						session["pinchPointerX"] = midX
+						session["pinchPointerY"] = midY
+					if self._onZoom is not None:
+						try:
+							self._onZoom(wheelDelta, midX, midY, movePointer)
+						except Exception:
+							log.exception("NaturalScrolling: zoom callback failed")
+			return
+		axis = session["axis"]
 		if axis == momentum.AXIS_X and not self._isHorizontalEnabled():
-			self._session["lastX"] = averageX
+			session["lastX"] = averageX
 			return
-		if self._session["lastX"] is None:
-			self._session["lastX"] = averageX
-			self._session["lastY"] = averageY
+		if session["lastX"] is None:
+			session["lastX"] = averageX
+			session["lastY"] = averageY
 			return
 		isVertical = axis == momentum.AXIS_Y
 		if isVertical:
-			delta = averageY - self._session["lastY"]
-			self._session["lastY"] = averageY
+			delta = averageY - session["lastY"]
+			session["lastY"] = averageY
 		else:
-			delta = averageX - self._session["lastX"]
-			self._session["lastX"] = averageX
+			delta = averageX - session["lastX"]
+			session["lastX"] = averageX
 		if not delta:
 			return
 		units = momentum.unitsForMovement(
 			delta,
-			self._session["pixelsPerTick"],
+			session["pixelsPerTick"],
 			isVertical=isVertical,
 		)
 		if not isVertical:
 			units *= self._horizontalSign()
 		if isVertical:
-			self._session["pendingY"] += units
-			pending = self._session["pendingY"]
+			session["pendingY"] += units
+			pending = session["pendingY"]
 		else:
-			self._session["pendingX"] += units
-			pending = self._session["pendingX"]
+			session["pendingX"] += units
+			pending = session["pendingX"]
 		wheelDelta = int(pending)
 		if not wheelDelta:
 			return
-		now = time.time()
-		if now - self._session["lastSend"] < _MIN_SEND_INTERVAL:
+		if now - session["lastSend"] < _MIN_SEND_INTERVAL:
 			return
-		self._session["lastSend"] = now
+		session["lastSend"] = now
 		if isVertical:
-			self._session["pendingY"] -= wheelDelta
+			session["pendingY"] -= wheelDelta
 		else:
-			self._session["pendingX"] -= wheelDelta
+			session["pendingX"] -= wheelDelta
 		self._sendWheel(wheelDelta, isVertical)
+
+	def _notifyStart(self, x, y):
+		if self._onStart is None:
+			return
+		try:
+			self._onStart(x, y)
+		except Exception:
+			log.exception("NaturalScrolling: start callback failed")
 
 	def _sendWheel(self, wheelDelta, isVertical):
 		try:
@@ -296,12 +504,24 @@ class TouchHook:
 		self._endedAt = time.time()
 		if session is None:
 			return
+		mode = session["mode"]
+		if mode == "pinch":
+			if self._onPinchEnd is not None:
+				try:
+					self._onPinchEnd()
+				except Exception:
+					log.exception("NaturalScrolling: pinch end callback failed")
+			return
+		if mode == "taphold":
+			return
 		axis = session["axis"]
 		liftX = max(session["liftVelocitiesX"], key=abs) if session["liftVelocitiesX"] else 0.0
 		liftY = max(session["liftVelocitiesY"], key=abs) if session["liftVelocitiesY"] else 0.0
 		if axis is None:
-			# Too short to lock while following; the lift direction decides.
-			axis = momentum.AXIS_X if abs(liftX) > abs(liftY) else momentum.AXIS_Y
+			if mode is None:
+				axis = momentum.AXIS_X if abs(liftX) > abs(liftY) else momentum.AXIS_Y
+			else:
+				return
 		isVertical = axis == momentum.AXIS_Y
 		pending = session["pendingY"] if isVertical else session["pendingX"]
 		if pending:

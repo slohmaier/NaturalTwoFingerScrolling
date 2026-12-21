@@ -21,6 +21,7 @@ import inputCore
 import mouseHandler
 import tones
 import touchHandler
+import touchTracker
 import ui
 import winUser
 import wx
@@ -30,6 +31,7 @@ from scriptHandler import script
 from utils import security
 from utils.security import objectBelowLockScreenAndWindowsIsLocked
 
+from . import bindings
 from . import indicator
 from . import momentum
 from . import touchhook
@@ -48,6 +50,9 @@ CONFIG_SPEC = {
 	"horizontal": "boolean(default=True)",
 	"horizontalInvert": "boolean(default=False)",
 	"scrollIndicator": "boolean(default=True)",
+	"pinchZoom": "boolean(default=True)",
+	"zoomFullNotches": "boolean(default=True)",
+	# Retained for profiles created by 0.4.0; no longer used.
 	"shownFirstRunNotice": "boolean(default=False)",
 }
 
@@ -252,6 +257,24 @@ class NaturalScrollingPanel(SettingsPanel):
 		)
 		self.scrollIndicatorCheckBox.SetValue(settings["scrollIndicator"])
 
+		# Translators: Check box to zoom with a two-finger pinch.
+		self.pinchZoomCheckBox = helper.addItem(
+			wx.CheckBox(
+				self,
+				label=_("Zoom with a two-finger pinch"),
+			),
+		)
+		self.pinchZoomCheckBox.SetValue(settings["pinchZoom"])
+
+		# Translators: Check box to send zoom in full wheel notches instead of fractional deltas.
+		self.zoomFullNotchesCheckBox = helper.addItem(
+			wx.CheckBox(
+				self,
+				label=_("Zoom in full wheel notches (recommended; turn off only for apps that support partial zoom)"),
+			),
+		)
+		self.zoomFullNotchesCheckBox.SetValue(settings["zoomFullNotches"])
+
 	def onSave(self):
 		settings = config.conf[ADDON_SECTION]
 		settings["direction"] = _DIRECTION_KEYS[self.directionChoice.GetSelection()]
@@ -263,20 +286,40 @@ class NaturalScrollingPanel(SettingsPanel):
 		settings["horizontal"] = self.horizontalCheckBox.GetValue()
 		settings["horizontalInvert"] = self.horizontalInvertCheckBox.GetValue()
 		settings["scrollIndicator"] = self.scrollIndicatorCheckBox.GetValue()
+		settings["pinchZoom"] = self.pinchZoomCheckBox.GetValue()
+		settings["zoomFullNotches"] = self.zoomFullNotchesCheckBox.GetValue()
 
 
-class FirstRunNoticeDialog(gui.message.MessageDialog):
-	"""Non-modal NVDA message dialog with a focusable, read-only text block."""
+def _openInputGestures(payload=None):
+	try:
+		wx.CallAfter(gui.mainFrame.onInputGesturesCommand, None)
+	except Exception:
+		log.exception("NaturalScrolling: could not open Input Gestures")
 
-	def __init__(self, parent, text):
+
+class WarningDialog(gui.message.MessageDialog):
+	"""Non-modal NVDA warning dialog with general text, conflict table and buttons."""
+
+	_CONTENT_WIDTH = 460
+
+	def __init__(self, parent, text, conflicts):
 		self._messageText = text
+		self._conflicts = list(conflicts or [])
+		self._conflictList = None
+		openButton = gui.message.Button(
+			id=gui.message.ReturnCode.CUSTOM_1,
+			# Translators: Button label to open NVDA's Input Gestures settings dialog.
+			label=_("&Open Input Gestures"),
+			callback=_openInputGestures,
+			closesDialog=True,
+		)
 		super().__init__(
 			parent,
 			text,
 			title=_("Natural 2-finger scrolling"),
-			buttons=(gui.message.DefaultButton.OK,),
+			buttons=(openButton, gui.message.DefaultButton.CLOSE),
 		)
-		self.setFallbackAction(gui.message.ReturnCode.OK)
+		self.setFallbackAction(gui.message.ReturnCode.CLOSE)
 		self.Bind(wx.EVT_CHAR_HOOK, self._onCharHook)
 
 	def _createMessageControl(self):
@@ -287,23 +330,67 @@ class FirstRunNoticeDialog(gui.message.MessageDialog):
 		)
 		control.SetBackgroundColour(self.GetBackgroundColour())
 		control.SetForegroundColour(self.GetForegroundColour())
-		control.SetMinSize(wx.Size(300, 150))
+		control.SetMinSize(wx.Size(self._CONTENT_WIDTH, 150))
 		control.Bind(wx.EVT_SET_FOCUS, self._onMessageFocus)
 		return control
+
+	def _addContents(self, contentsSizer):
+		if not self._conflicts:
+			return
+		# Translators: Label for the table of swallowed touch gestures that are also bound in NVDA.
+		self._conflictList = contentsSizer.addLabeledControl(
+			_("Touch gestures taken over by the add-on that are also bound in NVDA:"),
+			wx.ListCtrl,
+			style=wx.LC_REPORT | wx.LC_SINGLE_SEL | wx.LC_HRULES | wx.LC_VRULES,
+		)
+		self._conflictList.InsertColumn(0, _("Touch gesture"))
+		self._conflictList.InsertColumn(1, _("Bound NVDA command"))
+		for gesture, command in self._conflicts:
+			index = self._conflictList.InsertItem(self._conflictList.GetItemCount(), gesture)
+			self._conflictList.SetItem(index, 1, command)
+		self._conflictList.SetColumnWidth(0, 190)
+		self._conflictList.SetColumnWidth(1, 300)
+		self._conflictList.SetMinSize(wx.Size(510, 200))
 
 	def _wrapMessageControl(self):
 		pass
 
+	def _wrappedLineCount(self, text, width):
+		control = self._messageControl
+		dc = wx.ClientDC(control)
+		dc.SetFont(control.GetFont())
+		count = 0
+		for paragraph in str(text).splitlines() or [""]:
+			if not paragraph:
+				count += 1
+				continue
+			line = ""
+			for word in paragraph.split(" "):
+				trial = word if not line else line + " " + word
+				if dc.GetTextExtent(trial)[0] <= width:
+					line = trial
+				else:
+					if line:
+						count += 1
+					line = word
+			count += 1
+		return count, dc.GetCharHeight()
+
 	def setMessage(self, message):
 		self._messageControl.SetValue(message)
+		lines, lineHeight = self._wrappedLineCount(message, self._CONTENT_WIDTH - 8)
+		height = max(120, lines * lineHeight + 16)
+		self._messageControl.SetMinSize(wx.Size(self._CONTENT_WIDTH, height))
 		self._isLayoutFullyRealized = False
 		return self
 
 	def _onCharHook(self, event):
 		if event.GetKeyCode() == wx.WXK_TAB and self._messageControl.HasFocus():
-			button = self.FindWindow(wx.ID_OK)
-			if button is not None:
-				button.SetFocus()
+			target = self._conflictList
+			if target is None:
+				target = self.FindWindow(gui.message.ReturnCode.CUSTOM_1)
+			if target is not None:
+				target.SetFocus()
 			return
 		event.Skip()
 
@@ -344,21 +431,30 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._indicatorLastPlayed = 0.0
 		self._indicatorLastPercent = None
 		self._indicatorToken = 0
+		self._ctrlPressed = False
 		self._hook = touchhook.TouchHook(
 			isEnabled=lambda: config.conf[ADDON_SECTION]["follow"],
 			getPixelsPerTick=lambda: config.conf[ADDON_SECTION]["followPixelsPerTick"],
 			getHorizontalSign=self._horizontalSign,
+			isPinchZoomEnabled=lambda: config.conf[ADDON_SECTION]["pinchZoom"],
+			isZoomFullNotchesEnabled=lambda: config.conf[ADDON_SECTION]["zoomFullNotches"],
+			onDown=self._onTouchDown,
 			onStart=self._onTouchStart,
 			onLift=self._onTouchLift,
 			onScroll=self._onFollowScroll,
+			onPinchStart=self._onPinchStart,
+			onZoom=self._onPinchZoom,
+			onPinchEnd=self._onPinchEnd,
+			onTaps=self._onTaps,
 		)
 		self._hook.install()
 		security.post_sessionLockStateChanged.register(self._onSessionLockStateChanged)
 		inputCore.decide_executeGesture.register(self._onGesture)
 		NVDASettingsDialog.categoryClasses.append(NaturalScrollingPanel)
-		core.callLater(1000, self._showFirstRunNotice)
+		core.callLater(1000, self._checkSwallowedBindings)
 
 	def terminate(self):
+		self._releaseCtrl()
 		security.post_sessionLockStateChanged.unregister(self._onSessionLockStateChanged)
 		if self._hook is not None:
 			self._hook.terminate()
@@ -371,30 +467,70 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			pass
 		super().terminate()
 
-	def _showFirstRunNotice(self):
+	def _findSwallowedBindings(self):
+		settings = config.conf[ADDON_SECTION]
+		names = bindings.swallowedGestureNames(
+			follow=settings["follow"],
+			horizontal=settings["horizontal"],
+			pinchZoom=settings["pinchZoom"],
+		)
+		if not names:
+			return []
+		try:
+			mappings = inputCore.manager.getAllGestureMappings()
+		except Exception:
+			log.debugWarning("NaturalScrolling: could not read gesture mappings", exc_info=True)
+			return []
+		ownModule = __name__
+		bound = []
+		for category, commands in mappings.items():
+			for commandName, info in commands.items():
+				try:
+					if info.cls.__module__ == ownModule:
+						continue
+				except Exception:
+					pass
+				label = "%s (%s)" % (commandName, category)
+				for gesture in getattr(info, "gestures", ()):
+					bound.append((gesture, label))
+		return bindings.findConflicts(bound, names)
+
+	def _gestureDescription(self, identifier):
+		try:
+			source, action = inputCore.getDisplayTextForGestureIdentifier(identifier)
+			return "%s (%s)" % (action, source)
+		except Exception:
+			return identifier
+
+	def _checkSwallowedBindings(self):
 		# Called on the main thread shortly after startup.
 		if self._hook is None:
 			return
 		try:
-			settings = config.conf[ADDON_SECTION]
-			if settings["shownFirstRunNotice"]:
+			conflicts = self._findSwallowedBindings()
+			if not conflicts:
 				return
-			settings["shownFirstRunNotice"] = True
-			try:
-				config.conf.save()
-			except Exception:
-				log.debugWarning("NaturalScrolling: could not save the first-run flag", exc_info=True)
-			# Translators: First-run notice shown once when the add-on loads.
+			# Translators: General warning shown on startup when swallowed touch gestures are bound in NVDA.
 			text = _(
-				"Natural 2-finger scrolling is active. Two-finger flicks now scroll the content "
-				"and no longer switch review modes or navigate by word. You can change or disable "
-				"this in NVDA settings under Natural 2-finger scrolling.",
+				"Natural 2-finger scrolling takes over some touch gestures while content follows "
+				"the fingers. The gestures listed below are also bound to NVDA commands, so those "
+				"commands will not run from touch while the add-on handles the gesture. Change or "
+				"remove these bindings in Input Gestures, or turn off the corresponding option in "
+				"the add-on settings.",
+			)
+			rows = [
+				(self._gestureDescription(identifier), ", ".join(commands))
+				for identifier, commands in conflicts
+			]
+			log.info(
+				"NaturalScrolling: swallowed gestures bound: %s"
+				% ", ".join(identifier for identifier, _commands in conflicts),
 			)
 			parent = gui.mainFrame if gui.mainFrame else None
-			dialog = FirstRunNoticeDialog(parent, text)
+			dialog = WarningDialog(parent, text, rows)
 			dialog.Show()
 		except Exception:
-			log.debugWarning("NaturalScrolling: could not show the first-run notice", exc_info=True)
+			log.debugWarning("NaturalScrolling: could not check gesture bindings", exc_info=True)
 
 	def _onSessionLockStateChanged(self, isNowLocked):
 		"""Release touch while the session is locked and restore it afterwards.
@@ -404,6 +540,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		lock screen in this configuration, by design.
 		"""
 		try:
+			self._releaseCtrl()
 			self._cancelAnimation()
 			if isNowLocked:
 				if touchHandler.handler is not None and config.conf["touch"]["enabled"]:
@@ -501,6 +638,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._indicatorLastPlayed = time.monotonic()
 
 	def _scheduleFinalIndicator(self, isVertical):
+		if self._scrollPoint is None:
+			return
 		if not config.conf[ADDON_SECTION]["scrollIndicator"]:
 			return
 		self._indicatorToken += 1
@@ -540,11 +679,20 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			log.debugWarning("Could not move the mouse pointer", exc_info=True)
 			return
-		if settings["pointer"] == "restore":
+		if settings["pointer"] == "restore" and self._restorePosition is None:
 			self._restorePosition = oldPosition
 
+	def _onTouchDown(self, x, y):
+		# Called from the touch thread when two fingers touch the screen.
+		self._releaseCtrl()
+		self._cancelAnimation()
+		self._scrollPoint = None
+		self._indicatorLastPlayed = 0.0
+		self._indicatorLastPercent = None
+		self._indicatorToken += 1
+
 	def _onTouchStart(self, x, y):
-		# Called from the touch thread when a two-finger session begins.
+		# Called from the touch thread when the gesture locks to scroll or pinch.
 		self._cancelAnimation()
 		self._resetIndicator(x, y)
 		self._movePointer(int(x), int(y))
@@ -552,6 +700,74 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			"NaturalScrolling: follow start pointer=(%d,%d) px/tick=%d"
 			% (x, y, config.conf[ADDON_SECTION]["followPixelsPerTick"]),
 		)
+
+	def _pressCtrl(self):
+		if self._ctrlPressed:
+			return
+		try:
+			winUser.keybd_event(0x11, 0, 0, 0)
+			self._ctrlPressed = True
+		except Exception:
+			log.exception("NaturalScrolling: could not press Ctrl for pinch zoom")
+
+	def _releaseCtrl(self):
+		if not self._ctrlPressed:
+			return
+		self._ctrlPressed = False
+		try:
+			winUser.keybd_event(0x11, 0, 2, 0)
+		except Exception:
+			log.exception("NaturalScrolling: could not release Ctrl after pinch zoom")
+
+	def _onPinchStart(self, x, y):
+		self._cancelAnimation()
+		self._scrollPoint = None
+		self._movePointer(int(x), int(y))
+		self._pressCtrl()
+		log.info("NaturalScrolling: pinch start midpoint=(%d,%d)" % (x, y))
+
+	def _onPinchEnd(self):
+		self._releaseCtrl()
+		self._restorePointer()
+
+	def _onPinchZoom(self, wheelDelta, x, y, movePointer):
+		try:
+			if movePointer:
+				self._movePointer(int(x), int(y))
+			if wheelDelta:
+				mouseHandler.scrollMouseWheel(int(wheelDelta), isVertical=True)
+		except Exception:
+			log.exception("NaturalScrolling: could not send pinch zoom")
+
+	def _onTaps(self, events):
+		for event in events:
+			try:
+				kind, x, y, count, startTime, endTime = event
+				if kind == "tapandhold":
+					action = touchTracker.TouchAction.TAP_AND_HOLD
+				else:
+					action = touchTracker.TouchAction.TAP
+				count = max(1, min(4, int(count)))
+				handler = touchHandler.handler
+				mode = getattr(handler, "_curTouchMode", "object")
+				mode = getattr(mode, "value", mode)
+				tracker = touchTracker.MultiTouchTracker(
+					action,
+					int(x),
+					int(y),
+					startTime,
+					endTime,
+					numFingers=2,
+					actionCount=count,
+				)
+				gesture = touchHandler.TouchInputGesture(None, tracker, mode)
+				self._hook.sendGesture(gesture)
+				log.debug(
+					"NaturalScrolling: synthetic %s count=%d at (%d,%d) mode=%s"
+					% (kind, count, x, y, mode),
+				)
+			except Exception:
+				log.exception("NaturalScrolling: could not emit synthetic touch gesture")
 
 	def _onTouchLift(self, axis, velocity):
 		# Called from the touch thread when the two fingers leave the screen.

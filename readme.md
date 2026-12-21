@@ -19,11 +19,16 @@ slightly diagonal flick does not scroll two ways at once.
 If the wrapping is unavailable, for example after a future NVDA change, the
 add-on falls back to scrolling after the finished flick.
 
-On first load the add-on shows a one-time non-modal message dialog explaining
-that two-finger flicks now scroll and no longer switch review modes or
-navigate by word. The text block has focus when the dialog opens and is read
-by NVDA; Tab moves to the OK button. The notice is recorded in the
-configuration and is not repeated.
+The add-on now emits two-finger tap, plural tap and tap-and-hold gestures
+synthetically to NVDA, so Input Gestures bindings for those keep working.
+On every startup it warns in a dialog when NVDA has commands bound to the
+touch gestures the add-on swallows (flicks, holds, and pinch while pinch zoom
+is on). The dialog has a general warning text, a table of the conflicting
+gestures and their bound commands, and an Open Input Gestures button that
+closes the warning and opens NVDA's Input Gestures dialog. Because NVDA's
+default map binds flicks to review mode and word navigation, this warning
+normally appears on every start until those bindings are removed or the
+matching options are switched off.
 
 ## Download
 
@@ -45,6 +50,12 @@ Chromium and Firefox honour it; File Explorer's file list and several text
 editors ignore it, so there sideways scrolling does nothing. If sideways
 scrolling runs the wrong way on your device, turn on "Reverse the sideways
 scrolling direction".
+
+Pinch two fingers together or apart to zoom in or out. This sends the
+Ctrl+mouse wheel combination at the midpoint between your fingers, so
+applications that zoom with Ctrl+wheel (browsers, photos, PDF viewers) zoom.
+Applications that do not zoom with Ctrl+wheel do nothing. Pinch zoom requires
+the content-follows option to be on.
 
 ## Settings
 
@@ -68,6 +79,12 @@ The add-on adds a category "Natural 2-finger scrolling" to NVDA's settings:
   plays during scrolling, at most every 250 ms, and a final tone sounds when
   scrolling stops. Applications that do not expose their scroll position
   through UI Automation stay silent.
+- Zoom with a two-finger pinch: on by default. Sends Ctrl+wheel at the pinch
+  midpoint while the fingers move apart or together, with fractional wheel
+  deltas for smooth zooming.
+- Zoom in full wheel notches: on by default. Standard 120-unit notches work
+  in browsers; only turn it off for applications that support partial
+  Ctrl+wheel zoom deltas.
 
 ## Interaction with NVDA
 

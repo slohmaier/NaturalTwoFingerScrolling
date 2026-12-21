@@ -57,6 +57,20 @@
 - 2026-12-21: One-time dialog on first load about the two-finger gestures
   taken over (review modes, word navigation), saved with the config flag
   `shownFirstRunNotice` so it is shown only once per profile.
+- 2026-12-21: 0.5.0: live pinch zoom via Ctrl+wheel; synthetic two-finger tap,
+  plural tap and tap-and-hold gestures emitted through `TouchInputGesture`;
+  startup warning on every start when swallowed gestures are bound (all active
+  bindings except own scripts).
+- 2026-12-21: Pinch zoom smoothed with fractional wheel deltas (accumulator in
+  `pinch.py`), Ctrl held for the whole pinch, pointer moved only on lock and
+  larger midpoint changes; setting `zoomFullNotches` as fallback. Warning
+  dialog widened, wrapped by real font measurement, formatted as blocks.
+- 2026-12-21: Pinch zoom switched to full notches by default (1.08 distance
+  ratio per notch, max ~33 notches per second), because Chromium treats each
+  partial wheel event as a separate zoom step and was far too sensitive.
+- 2026-12-21: Warning dialog redesigned: general warning text, two-column
+  table of swallowed bound gestures, Open Input Gestures button (closes dialog
+  then opens NVDA Input Gestures), Close button.
 - 2026-12-21: Published release v0.4.0 with the packaged add-on attached:
   https://github.com/slohmaier/NaturalTwoFingerScrolling/releases/tag/v0.4.0
 
@@ -64,6 +78,9 @@
 
 - Test the scroll position tone on the Yoga in Brave, File Explorer and
   Settings; tune base frequency, tone length and amplitude if needed.
+- Test 0.5.0 on the Yoga: pinch zoom in Brave and Photos, two-finger tap, double
+  tap (NVDA menu), triple tap, tap-and-hold; check the startup warning and
+  unbinding a swallowed gesture.
 
 - Translations: register the add-on in the Crowdin l10n project and add the
   `CROWDIN_TOKEN` repository secret so the weekly `Crowdin l10n` workflow can

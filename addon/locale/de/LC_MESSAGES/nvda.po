@@ -180,6 +180,68 @@ msgstr ""
 msgid "Play a scroll position tone while scrolling"
 msgstr "Ton für die Scrollposition beim Scrollen abspielen"
 
+#. Translators: Check box to zoom with a two-finger pinch.
+msgid "Zoom with a two-finger pinch"
+msgstr "Mit zwei Fingern zoomen (Pinch)"
+
+#. Translators: Button label to open NVDA's Input Gestures settings dialog.
+msgid "&Open Input Gestures"
+msgstr "&Eingabegesten öffnen"
+
+#. Translators: Label for the table of swallowed touch gestures that are also bound in NVDA.
+msgid "Touch gestures taken over by the add-on that are also bound in NVDA:"
+msgstr "Vom Add-on übernommene Touch-Gesten, die auch in NVDA gebunden sind:"
+
+#. Translators: Column header for a swallowed touch gesture in the warning table.
+msgid "Touch gesture"
+msgstr "Touch-Geste"
+
+#. Translators: Column header for the command bound to a swallowed touch gesture.
+msgid "Bound NVDA command"
+msgstr "Gebundener NVDA-Befehl"
+
+#. Translators: General warning shown on startup when swallowed touch gestures are bound in NVDA.
+msgid ""
+"Natural 2-finger scrolling takes over some touch gestures while content "
+"follows the fingers. The gestures listed below are also bound to NVDA "
+"commands, so those commands will not run from touch while the add-on handles "
+"the gesture. Change or remove these bindings in Input Gestures, or turn off "
+"the corresponding option in the add-on settings."
+msgstr ""
+"Natürliches Scrollen mit zwei Fingern übernimmt einige Touch-Gesten, während "
+"der Inhalt den Fingern folgt. Die unten aufgeführten Gesten sind auch an "
+"NVDA-Befehle gebunden; diese Befehle werden per Touch nicht ausgeführt, "
+"solange das Add-on die Geste behandelt. Ändern oder entfernen Sie diese "
+"Bindungen in Eingabegesten, oder schalten Sie die entsprechende Option in "
+"den Einstellungen des Add-ons aus."
+
+#. Translators: Opening line of the startup warning about bound touch gestures.
+msgid ""
+"Natural 2-finger scrolling takes over these touch gestures, but NVDA has "
+"commands bound to them. Those commands will not run from touch while the "
+"add-on handles the gesture:"
+msgstr ""
+"Natürliches Scrollen mit zwei Fingern übernimmt diese Touch-Gesten, aber in "
+"NVDA sind Befehle daran gebunden. Diese Befehle werden per Touch nicht "
+"ausgeführt, solange das Add-on die Geste behandelt:"
+
+#. Translators: The NVDA commands bound to a swallowed touch gesture.
+msgid "Bound to: {commands}"
+msgstr "Gebunden an: {commands}"
+
+#. Translators: Check box to send zoom in full wheel notches instead of fractional deltas.
+msgid "Zoom in full wheel notches (recommended; turn off only for apps that support partial zoom)"
+msgstr "Zoom in ganzen Mausradstufen (empfohlen; nur für Apps ausschalten, die Teilschritte unterstützen)"
+
+#. Translators: Advice at the end of the swallowed gesture warning.
+msgid ""
+"Change or remove these bindings in NVDA's Input Gestures dialog, or turn "
+"off the corresponding option in the Natural 2-finger scrolling settings."
+msgstr ""
+"Ändern oder entfernen Sie diese Bindungen im NVDA-Dialog Eingabegesten, oder "
+"schalten Sie die entsprechende Option in den Einstellungen von Natürliches "
+"Scrollen mit zwei Fingern aus."
+
 #. Translators: First-run notice shown once when the add-on loads.
 msgid ""
 "Natural 2-finger scrolling is active. Two-finger flicks now scroll the "
@@ -192,8 +254,11 @@ msgstr ""
 "unter Natürliches Scrollen mit zwei Fingern ändern oder deaktivieren."
 
 #. Translators: Changelog shown for this add-on in the add-on store.
-#: buildVars.py:31
+#: buildVars.py:34
 msgid ""
+"0.5.0: Pinch to zoom with Ctrl+wheel, synthetic two-finger tap and "
+"tap-and-hold gestures, and a startup warning when swallowed gestures are "
+"bound in NVDA.\n"
 "0.4.0: Scroll position tone while scrolling, with the same beep and pitch "
 "mapping as NVDA's progress bar, on by default in the add-on settings. "
 "One-time notice dialog on first load about the taken-over two-finger "
@@ -206,6 +271,9 @@ msgid ""
 "the context menu.\n"
 "0.2.0: First release with live two-finger following and momentum glide."
 msgstr ""
+"0.5.0: Zoomen per Zwei-Finger-Zusammenziehen mit Strg+Mausrad, synthetische "
+"Zwei-Finger-Tipp- und Tipp-und-Halten-Gesten sowie eine Startwarnung, wenn "
+"übernommene Gesten in NVDA gebunden sind.\n"
 "0.4.0: Ton für die Scrollposition beim Scrollen mit demselben Piepton und "
 "derselben Tonhöhenzuordnung wie der Fortschrittsbalken von NVDA, "
 "standardmäßig in den Einstellungen des Add-ons aktiviert. Einmaliger "
