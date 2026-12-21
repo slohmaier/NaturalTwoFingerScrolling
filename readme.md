@@ -1,34 +1,33 @@
 # Natural 2-finger scrolling
 
-An NVDA add-on that gives touch screens momentum scrolling with two fingers,
-similar to a phone or tablet.
+An NVDA add-on that gives touch screens natural, phone-like two-finger
+gestures: momentum scrolling, a scroll position tone, pinch to zoom, and
+custom two-finger gesture processing.
 
-The add-on follows your two fingers while they move: the content under the
-fingers scrolls with them, vertically and sideways. When the fingers leave the
-screen, the measured speed continues as a short gliding tail.
+## Features
 
-To do this it wraps NVDA's raw touch tracker and takes over two-finger
-movement gestures. NVDA's own actions for those gestures (review mode cycling,
-two-finger document navigation) do not run while the add-on is active. Taps
-stay with NVDA: two-finger tap still stops speech, two-finger double tap still
-opens the NVDA menu, one-finger exploration is untouched.
+- Two-finger scrolling with live following and a gliding momentum tail, on the
+  vertical axis and sideways.
+- Scroll position tone: during scrolling and at the end, a short beep whose
+  pitch follows the scroll position, using NVDA's progress-bar beep.
+- Pinch to zoom: two fingers apart or together zoom in and out with native
+  application zoom through Windows touch injection.
+- Custom two-finger touch processor: while content-follow is active, all
+  two-finger gestures are swallowed instead of being processed by NVDA. The
+  add-on detects taps, double/triple/quadruple taps and tap-and-hold itself and
+  emits the touch gestures synthetically to NVDA, so Input Gestures bindings
+  for them keep working. Flick gestures are emitted synthetically to NVDA first
+  and then scroll with momentum; holds and pinches complete the handling.
+- Settings for direction, speed, pointer behaviour, sensitivity, sideways
+  scrolling, scroll tone and pinch zoom.
+- English and German interface.
+
+One-finger exploration, three- and four-finger gestures and edge gestures stay
+with NVDA. If the NVDA touch wrapping is unavailable, for example after a
+future NVDA change, the add-on falls back to scrolling after finished flicks.
 
 The axis of a gesture is locked once the fingers have moved far enough, so a
 slightly diagonal flick does not scroll two ways at once.
-
-If the wrapping is unavailable, for example after a future NVDA change, the
-add-on falls back to scrolling after the finished flick.
-
-The add-on now emits two-finger tap, plural tap and tap-and-hold gestures
-synthetically to NVDA, so Input Gestures bindings for those keep working.
-On every startup it warns in a dialog when NVDA has commands bound to the
-touch gestures the add-on swallows (flicks, holds, and pinch while pinch zoom
-is on). The dialog has a general warning text, a table of the conflicting
-gestures and their bound commands, and an Open Input Gestures button that
-closes the warning and opens NVDA's Input Gestures dialog. Because NVDA's
-default map binds flicks to review mode and word navigation, this warning
-normally appears on every start until those bindings are removed or the
-matching options are switched off.
 
 ## Download
 
@@ -51,11 +50,11 @@ editors ignore it, so there sideways scrolling does nothing. If sideways
 scrolling runs the wrong way on your device, turn on "Reverse the sideways
 scrolling direction".
 
-Pinch two fingers together or apart to zoom in or out. This sends the
-Ctrl+mouse wheel combination at the midpoint between your fingers, so
-applications that zoom with Ctrl+wheel (browsers, photos, PDF viewers) zoom.
-Applications that do not zoom with Ctrl+wheel do nothing. Pinch zoom requires
-the content-follows option to be on.
+Pinch two fingers together or apart to zoom in or out. The two finger
+contacts are injected as native Windows touch under your fingers, so
+applications handle the pinch with their own native zoom. Applications that do
+not handle native touch pinch do nothing. Pinch zoom requires the
+content-follows option to be on.
 
 ## Settings
 
@@ -79,29 +78,40 @@ The add-on adds a category "Natural 2-finger scrolling" to NVDA's settings:
   plays during scrolling, at most every 250 ms, and a final tone sounds when
   scrolling stops. Applications that do not expose their scroll position
   through UI Automation stay silent.
-- Zoom with a two-finger pinch: on by default. Sends Ctrl+wheel at the pinch
-  midpoint while the fingers move apart or together, with fractional wheel
-  deltas for smooth zooming.
-- Zoom in full wheel notches: on by default. Standard 120-unit notches work
-  in browsers; only turn it off for applications that support partial
-  Ctrl+wheel zoom deltas.
+- Zoom with a two-finger pinch: on by default. Uses native Windows touch
+  injection, so applications receive a real two-finger pinch at the finger
+  positions and zoom with their own native handling. If touch injection is
+  unavailable, pinch zoom does nothing.
 
 ## Interaction with NVDA
 
-The add-on binds the two-finger flick up, down, left and right gestures in the
-text, object and browse touch modes, plus the sequential two-finger gestures
-that NVDA forms when two quick flicks follow each other. For those sequences
-the direction of the second flick wins, so a quick up-then-down scrolls
-backward instead of being swallowed. NVDA's own bindings for the plain flicks,
-which cycle the review modes, are therefore not executed while the add-on is
-active. The review mode commands remain available and can be bound to other
-gestures, for example three-finger flicks, in NVDA's Input Gestures dialog.
+The add-on wraps NVDA's raw touch tracker and filters NVDA's touch gestures.
+While content-follow is active, every two-finger gesture is swallowed by the
+add-on's filter and processed by the add-on's own two-finger processor instead
+of NVDA's gesture handlers. Two-finger taps, double/triple/quadruple taps and
+tap-and-hold are recognized by the add-on and emitted again as synthetic NVDA
+touch gestures (`ts:2finger_tap`, `2finger_double_tap`, `2finger_tapandhold`
+and their plural forms), so two-finger tap still stops speech, two-finger
+double tap still opens the NVDA menu, and custom Input Gestures bindings for
+these gestures keep working.
 
-Two-finger flicks left and right used to run NVDA's word navigation in text
-mode; while sideways scrolling is enabled they scroll horizontally instead.
-Switch "Also scroll sideways with two fingers" off to get the old behaviour
-back. Two-finger tap (stop speech) and two-finger double tap (NVDA menu) are
-not affected, and custom touch modes added by other add-ons are not captured.
+Two-finger flicks are first emitted again as synthetic NVDA touch gestures
+(`ts:2finger_flickUp/Down/Left/Right` and mode variants), so commands bound to
+them in Input Gestures, including NVDA's default review-mode and
+word-navigation bindings or other add-ons, run before the momentum scrolling
+starts. Holds are used by the add-on for scrolling and are not emitted. Pinch
+in and out is used for pinch zoom while that option is on. With "Also scroll
+sideways with two fingers" off, horizontal two-finger flicks are not swallowed
+and stay with NVDA. The review mode commands remain available and can be bound
+to other gestures, for example three-finger flicks, in NVDA's Input Gestures
+dialog.
+
+If the wrapping is unavailable, for example after a future NVDA change, the
+add-on falls back to its script bindings on the two-finger flicks in text,
+object and browse touch modes, plus the sequential two-finger flick gestures.
+Those fallback bindings are removed while the touch hook works, so synthetic
+flicks resolve to NVDA and user bindings instead of the add-on itself.
+One-finger exploration and three- or four-finger gestures are never swallowed.
 
 ## Building
 

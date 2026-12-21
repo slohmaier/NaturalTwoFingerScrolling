@@ -30,14 +30,14 @@ Python's `markdown` module for the readme HTML.
   position tone frequency mapping (same formula as NVDA's progress bar beep),
   pure, no NVDA imports, covered by tests. Sound is played with `tones.beep`.
 - `taps.py` - pure two-finger tap, plural tap and tap-and-hold detector.
-- `pinch.py` - pure pinch distance and zoom step math.
-- `bindings.py` - pure swallowed gesture names and binding conflict matching.
-- Touch ownership: `touchhook.py` swallows two-finger taps and tap-and-hold
-  from NVDA and re-emits them synthetically via `TouchInputGesture`; pinch is
-  handled live as Ctrl+wheel; flicks and holds are swallowed.
-- Startup: `GlobalPlugin` checks all active gesture mappings except its own
-  scripts on every start and shows a non-modal `gui.message.MessageDialog`
-  listing conflicts.
+- `pinch.py` - pure pinch distance, midpoint and lock threshold math.
+- Touch ownership: `touchhook.py` swallows all two-finger gestures from NVDA
+  and runs the add-on's own two-finger processor; taps and tap-and-hold are
+  re-emitted synthetically via `TouchInputGesture`, flicks emit a synthetic
+  NVDA flick gesture first and then start the momentum glide, holds are
+  swallowed, pinch is injected as native Windows touch through `touchinject.py`
+  (coalesced to about 80 Hz). Fallback flick script bindings are removed while
+  the touch hook works. No startup warning or binding conflict check.
 - `addon/locale/<lang>/LC_MESSAGES/nvda.po` - translations, tracked in git.
   Crowdin sync runs weekly via `.github/workflows/crowdinL10n.yml` and needs
   the `CROWDIN_TOKEN` repository secret.

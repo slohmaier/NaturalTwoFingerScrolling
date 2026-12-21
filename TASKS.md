@@ -71,6 +71,27 @@
 - 2026-12-21: Warning dialog redesigned: general warning text, two-column
   table of swallowed bound gestures, Open Input Gestures button (closes dialog
   then opens NVDA Input Gestures), Close button.
+- 2026-12-21: Native pinch zoom via Windows touch injection (`touchinject.py`,
+  `InjectTouchInput`) as default; Ctrl+wheel remains as fallback/setting.
+  Touch injection from NVDA's process is not redirected by
+  `RegisterPointerInputTarget` per Microsoft docs.
+- 2026-12-21: Simplified pinch zoom to native touch injection only. Removed
+  Ctrl+wheel fallback, accumulator, Ctrl key handling and the `nativePinch` and
+  `zoomFullNotches` settings; injected frames coalesced to about 80 Hz.
+- 2026-12-21: New setting `hideInputGesturesWarning` (default False) to hide
+  the startup warning, with a "Don't show this warning again" checkbox in the
+  warning dialog that saves immediately.
+- 2026-12-21: Removed the Input Gestures warning entirely at user request:
+  deleted `bindings.py`, its tests, `WarningDialog`, startup mapping scan and
+  the hide checkbox. Obsolete config keys kept in `CONFIG_SPEC` for existing
+  profiles. Readme documents the taken-over gestures.
+- 2026-12-21: Added one diagnostic INFO line per completed two-finger gesture:
+  `NaturalScrolling: gesture <tap|double_tap|...|tapandhold|flick|drag|pinch>`
+  with axis, velocity or distance, and duration.
+- 2026-12-21: Flicks emit a synthetic NVDA flick gesture first, then start the
+  momentum glide. Fallback flick script bindings are removed while the touch
+  hook is installed so the synthetic gesture reaches NVDA/user/other add-on
+  bindings instead of own scripts.
 - 2026-12-21: Published release v0.4.0 with the packaged add-on attached:
   https://github.com/slohmaier/NaturalTwoFingerScrolling/releases/tag/v0.4.0
 
@@ -79,8 +100,7 @@
 - Test the scroll position tone on the Yoga in Brave, File Explorer and
   Settings; tune base frequency, tone length and amplitude if needed.
 - Test 0.5.0 on the Yoga: pinch zoom in Brave and Photos, two-finger tap, double
-  tap (NVDA menu), triple tap, tap-and-hold; check the startup warning and
-  unbinding a swallowed gesture.
+  tap (NVDA menu), triple tap, tap-and-hold.
 
 - Translations: register the add-on in the Crowdin l10n project and add the
   `CROWDIN_TOKEN` repository secret so the weekly `Crowdin l10n` workflow can

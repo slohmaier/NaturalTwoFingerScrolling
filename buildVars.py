@@ -31,7 +31,7 @@ after your fingers leave the screen, similar to a phone or tablet."""
 	),
 	# Add-on changelog
 	# Translators: Changelog shown for this add-on in the add-on store.
-	"addon_changelog": _("""0.5.0: Pinch to zoom with Ctrl+wheel, synthetic two-finger tap and tap-and-hold gestures, and a startup warning when swallowed gestures are bound in NVDA.
+	"addon_changelog": _("""0.5.0: Pinch to zoom with native Windows touch injection, and synthetic two-finger tap and tap-and-hold gestures.
 0.4.0: Scroll position tone while scrolling, with the same beep and pitch mapping as NVDA's progress bar, on by default in the add-on settings. One-time notice dialog on first load about the taken-over two-finger gestures.
 0.3.0: Sideways scrolling with two fingers, axis lock per gesture, and new settings for the horizontal axis.
 0.2.7: Touch is released on the lock screen so Windows handles the swipe and PIN pad; no Narrator handover.

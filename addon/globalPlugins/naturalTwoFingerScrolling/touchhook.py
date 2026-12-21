@@ -34,6 +34,7 @@ from logHandler import log
 from . import momentum
 from . import pinch
 from . import taps
+from . import touchinject
 
 _MOVEMENT_ACTIONS = frozenset(
 	{
@@ -90,8 +91,8 @@ _PINCH_ACTIONS = frozenset(
 #: Minimum time between two wheel events while following, in seconds.
 _MIN_SEND_INTERVAL = 0.008
 
-#: Minimum time between two zoom wheel events during a pinch, in seconds.
-_MIN_ZOOM_SEND_INTERVAL = 0.03
+#: Minimum time between two injected touch frames during a pinch, in seconds.
+_MIN_INJECT_INTERVAL = 0.012
 
 
 class TouchHook:
@@ -103,28 +104,20 @@ class TouchHook:
 		getPixelsPerTick,
 		getHorizontalSign,
 		isPinchZoomEnabled,
-		isZoomFullNotchesEnabled,
 		onDown,
 		onStart,
 		onLift,
 		onScroll,
-		onPinchStart,
-		onZoom,
-		onPinchEnd,
 		onTaps,
 	):
 		self._isEnabled = isEnabled
 		self._getPixelsPerTick = getPixelsPerTick
 		self._getHorizontalSign = getHorizontalSign
 		self._isPinchZoomEnabledCallback = isPinchZoomEnabled
-		self._isZoomFullNotchesEnabledCallback = isZoomFullNotchesEnabled
 		self._onDown = onDown
 		self._onStart = onStart
 		self._onLift = onLift
 		self._onScroll = onScroll
-		self._onPinchStart = onPinchStart
-		self._onZoom = onZoom
-		self._onPinchEnd = onPinchEnd
 		self._onTaps = onTaps
 		self._originalUpdate = None
 		self._originalExecuteGesture = None
@@ -134,6 +127,7 @@ class TouchHook:
 		self._taps = taps.TapDetector()
 		self._tapLock = threading.Lock()
 		self._tapTimerToken = 0
+		self._injector = touchinject.TouchInjector()
 
 	def _isHorizontalEnabled(self):
 		try:
@@ -155,12 +149,48 @@ class TouchHook:
 			log.debugWarning("NaturalScrolling: could not read the pinch setting", exc_info=True)
 			return False
 
-	def _isZoomFullNotchesEnabled(self):
+	def _finishNativePinch(self, session):
+		if not session.get("pinchNative"):
+			return
+		session["pinchNative"] = False
+		latest = session.get("pinchLatestPoints") or []
+		last = session.get("pinchLastPoints") or []
+		if latest and latest != last:
+			try:
+				self._injector.move(latest)
+			except Exception:
+				log.debugWarning("NaturalScrolling: could not send final native pinch frame", exc_info=True)
 		try:
-			return bool(self._isZoomFullNotchesEnabledCallback())
+			self._injector.up()
 		except Exception:
-			log.debugWarning("NaturalScrolling: could not read the zoom notch setting", exc_info=True)
-			return False
+			log.debugWarning("NaturalScrolling: could not finish native pinch", exc_info=True)
+		startDistance = session.get("pinchStartDistanceActual", 0.0)
+		endDistance = session.get("pinchLatestDistance", startDistance)
+		direction = "out" if endDistance >= startDistance else "in"
+		log.info(
+			"NaturalScrolling: gesture pinch direction=%s distance=%.0f->%.0f "
+			"updates=%d skipped=%d duration=%.0fms retries=%d"
+			% (
+				direction,
+				startDistance,
+				endDistance,
+				session.get("pinchUpdates", 0),
+				session.get("pinchSkipped", 0),
+				(time.time() - session.get("pinchStartedAt", time.time())) * 1000.0,
+				self._injector.retries,
+			),
+		)
+
+	def cancelInjection(self):
+		session = self._session
+		if session is not None and session.get("pinchNative"):
+			self._finishNativePinch(session)
+			session["mode"] = "pinchDone"
+			return
+		try:
+			self._injector.cancel()
+		except Exception:
+			log.debugWarning("NaturalScrolling: could not cancel native pinch", exc_info=True)
 
 	def install(self):
 		if self._installed:
@@ -201,9 +231,17 @@ class TouchHook:
 			return False
 
 	def terminate(self):
+		self.cancelInjection()
 		self._restore()
 
 	def _restore(self):
+		if self._session is not None and self._session.get("pinchNative"):
+			self._finishNativePinch(self._session)
+			self._session["mode"] = "pinchDone"
+		try:
+			self._injector.cancel()
+		except Exception:
+			log.debugWarning("NaturalScrolling: could not cancel native pinch", exc_info=True)
 		if self._originalUpdate is not None:
 			touchTracker.TrackerManager.update = self._originalUpdate
 			self._originalUpdate = None
@@ -315,6 +353,9 @@ class TouchHook:
 			return
 		if len(activeTrackers) != 2:
 			if self._session is not None:
+				if self._session.get("pinchNative"):
+					self._finishNativePinch(self._session)
+					self._session["mode"] = "pinchDone"
 				self._session["lastX"] = None
 				self._session["lastY"] = None
 			return
@@ -324,6 +365,7 @@ class TouchHook:
 			self._session = {
 				"mode": None,
 				"axis": None,
+				"downTime": now,
 				"originX": averageX,
 				"originY": averageY,
 				"lastX": averageX,
@@ -341,10 +383,14 @@ class TouchHook:
 					activeTrackers[1].y,
 				),
 				"pinchStartDistance": 0.0,
-				"pinchAccumulator": None,
-				"pinchPointerX": None,
-				"pinchPointerY": None,
-				"lastZoomSend": 0.0,
+				"pinchNative": False,
+				"pinchLastPoints": [],
+				"pinchLatestPoints": [],
+				"pinchLastInjectTime": 0.0,
+				"pinchStartDistanceActual": 0.0,
+				"pinchLatestDistance": 0.0,
+				"pinchUpdates": 0,
+				"pinchSkipped": 0,
 			}
 			if self._onDown is not None:
 				try:
@@ -357,7 +403,7 @@ class TouchHook:
 			session["mode"] = "taphold"
 			return
 		mode = session["mode"]
-		if mode == "taphold":
+		if mode in ("taphold", "pinchDone"):
 			return
 		if mode is None:
 			dx = averageX - session["originX"]
@@ -375,21 +421,36 @@ class TouchHook:
 				and distanceChange >= max(abs(dx), abs(dy))
 			):
 				session["mode"] = "pinch"
-				session["pinchStartDistance"] = session["startDistance"]
-				session["pinchAccumulator"] = pinch.PinchAccumulator(session["startDistance"])
-				midX, midY = pinch.midpoint(
-					activeTrackers[0].x,
-					activeTrackers[0].y,
-					activeTrackers[1].x,
-					activeTrackers[1].y,
+				points = [
+					(activeTrackers[0].x, activeTrackers[0].y),
+					(activeTrackers[1].x, activeTrackers[1].y),
+				]
+				startDistance = pinch.distance(
+					points[0][0],
+					points[0][1],
+					points[1][0],
+					points[1][1],
 				)
-				session["pinchPointerX"] = midX
-				session["pinchPointerY"] = midY
-				if self._onPinchStart is not None:
-					try:
-						self._onPinchStart(midX, midY)
-					except Exception:
-						log.exception("NaturalScrolling: pinch start callback failed")
+				if not self._injector.down(points):
+					log.info(
+						"NaturalScrolling: pinch injection failed (error=%s)"
+						% self._injector.lastError,
+					)
+					session["mode"] = "pinchDone"
+					return
+				session["pinchNative"] = True
+				session["pinchLastPoints"] = points
+				session["pinchLatestPoints"] = points
+				session["pinchLastInjectTime"] = now
+				session["pinchStartDistanceActual"] = startDistance
+				session["pinchLatestDistance"] = startDistance
+				session["pinchStartedAt"] = now
+				session["pinchUpdates"] = 0
+				session["pinchSkipped"] = 0
+				log.info(
+					"NaturalScrolling: native pinch start points=(%d,%d)(%d,%d) distance=%.0f"
+					% (points[0][0], points[0][1], points[1][0], points[1][1], startDistance),
+				)
 				return
 			axis = momentum.lockAxis(dx, dy)
 			if axis is None:
@@ -401,41 +462,32 @@ class TouchHook:
 			self._notifyStart(session["originX"], session["originY"])
 			return
 		if mode == "pinch":
+			points = [
+				(activeTrackers[0].x, activeTrackers[0].y),
+				(activeTrackers[1].x, activeTrackers[1].y),
+			]
+			session["pinchLatestPoints"] = points
 			currentDistance = pinch.distance(
 				activeTrackers[0].x,
 				activeTrackers[0].y,
 				activeTrackers[1].x,
 				activeTrackers[1].y,
 			)
-			accumulator = session["pinchAccumulator"]
-			accumulator.accumulate(currentDistance)
-			if now - session["lastZoomSend"] >= _MIN_ZOOM_SEND_INTERVAL:
-				wheelDelta = accumulator.take(
-					fullNotches=self._isZoomFullNotchesEnabled(),
-				)
-				if wheelDelta:
-					session["lastZoomSend"] = now
-					midX, midY = pinch.midpoint(
-						activeTrackers[0].x,
-						activeTrackers[0].y,
-						activeTrackers[1].x,
-						activeTrackers[1].y,
-					)
-					lastX = session["pinchPointerX"]
-					lastY = session["pinchPointerY"]
-					movePointer = (
-						lastX is None
-						or lastY is None
-						or pinch.distance(lastX, lastY, midX, midY) >= 8.0
-					)
-					if movePointer:
-						session["pinchPointerX"] = midX
-						session["pinchPointerY"] = midY
-					if self._onZoom is not None:
-						try:
-							self._onZoom(wheelDelta, midX, midY, movePointer)
-						except Exception:
-							log.exception("NaturalScrolling: zoom callback failed")
+			session["pinchLatestDistance"] = currentDistance
+			if now - session["pinchLastInjectTime"] < _MIN_INJECT_INTERVAL:
+				session["pinchSkipped"] = session.get("pinchSkipped", 0) + 1
+				return
+			session["pinchLastInjectTime"] = now
+			if self._injector.move(points):
+				session["pinchLastPoints"] = points
+				session["pinchUpdates"] = session.get("pinchUpdates", 0) + 1
+				return
+			log.info(
+				"NaturalScrolling: native pinch update failed (error=%s)"
+				% self._injector.lastError,
+			)
+			self._finishNativePinch(session)
+			session["mode"] = "pinchDone"
 			return
 		axis = session["axis"]
 		if axis == momentum.AXIS_X and not self._isHorizontalEnabled():
@@ -505,14 +557,10 @@ class TouchHook:
 		if session is None:
 			return
 		mode = session["mode"]
-		if mode == "pinch":
-			if self._onPinchEnd is not None:
-				try:
-					self._onPinchEnd()
-				except Exception:
-					log.exception("NaturalScrolling: pinch end callback failed")
+		if mode in ("pinchDone", "taphold"):
 			return
-		if mode == "taphold":
+		if mode == "pinch":
+			self._finishNativePinch(session)
 			return
 		axis = session["axis"]
 		liftX = max(session["liftVelocitiesX"], key=abs) if session["liftVelocitiesX"] else 0.0
@@ -529,6 +577,17 @@ class TouchHook:
 		velocity = liftY if isVertical else liftX
 		if not isVertical and not self._isHorizontalEnabled():
 			velocity = 0.0
+		if mode == "scroll" or abs(velocity) >= 80:
+			kind = "flick" if abs(velocity) >= 80 else "drag"
+			log.info(
+				"NaturalScrolling: gesture %s axis=%s v=%.0f px/s duration=%.0fms"
+				% (
+					kind,
+					"vertical" if isVertical else "horizontal",
+					abs(velocity),
+					(time.time() - session.get("downTime", self._endedAt)) * 1000.0,
+				),
+			)
 		try:
 			self._onLift(axis, velocity)
 		except Exception:
