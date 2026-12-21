@@ -64,6 +64,14 @@ ownCloud and is used to roll the setup out to other touch devices via
   never with the generic `ts:` identifier, so that touch modes of other
   add-ons keep working.
 
+## Release policy
+
+- GitHub releases (tag, notes and attached `.nvda-addon`) may be created as
+  requested.
+- Never submit the add-on to the NVDA Add-on Store and never update the store
+  listing: submission and store updates are done personally by the maintainer
+  only. Do not open PRs, tickets or send mails for the store either.
+
 ## Known constraints
 
 - NVDA resolves the mode specific gesture identifier before the generic one,
