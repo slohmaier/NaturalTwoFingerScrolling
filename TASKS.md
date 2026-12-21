@@ -57,6 +57,8 @@
 - 2026-12-21: One-time dialog on first load about the two-finger gestures
   taken over (review modes, word navigation), saved with the config flag
   `shownFirstRunNotice` so it is shown only once per profile.
+- 2026-12-21: Published release v0.4.0 with the packaged add-on attached:
+  https://github.com/slohmaier/NaturalTwoFingerScrolling/releases/tag/v0.4.0
 
 ## Open
 
