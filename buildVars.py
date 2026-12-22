@@ -27,11 +27,14 @@ addon_info = {
 		"""Momentum scrolling with two fingers on a touch screen.
 Flick up, down, left or right with two fingers to scroll the content under your fingers.
 The scroll speed follows the flick speed and the content keeps gliding briefly
-after your fingers leave the screen, similar to a phone or tablet."""
+after your fingers leave the screen, similar to a phone or tablet.
+Uses the control's UI Automation scroll pattern when available and falls back
+to mouse wheel events; also supports sideways scrolling, pinch to zoom and
+two-finger taps."""
 	),
 	# Add-on changelog
 	# Translators: Changelog shown for this add-on in the add-on store.
-	"addon_changelog": _("""0.5.0: Pinch to zoom with native Windows touch injection, and synthetic two-finger tap and tap-and-hold gestures.
+	"addon_changelog": _("""0.5.0: Pinch to zoom with native Windows touch injection, synthetic two-finger tap, double/triple/quadruple tap and tap-and-hold gestures, and a UI Automation scroll backend for live following and momentum in applications that delay or suppress wheel events during touch, with mouse wheel fallback. Includes horizontal UIA scrolling and leaves the pointer untouched on the UIA path.
 0.4.0: Scroll position tone while scrolling, with the same beep and pitch mapping as NVDA's progress bar, on by default in the add-on settings. One-time notice dialog on first load about the taken-over two-finger gestures.
 0.3.0: Sideways scrolling with two fingers, axis lock per gesture, and new settings for the horizontal axis.
 0.2.7: Touch is released on the lock screen so Windows handles the swipe and PIN pad; no Narrator handover.
@@ -48,7 +51,7 @@ after your fingers leave the screen, similar to a phone or tablet."""
 	# Minimum NVDA version supported (e.g. "2018.3.0", minor version is optional)
 	"addon_minimumNVDAVersion": "2026.3.0",
 	# Last NVDA version supported/tested (e.g. "2018.4.0", ideally more recent than minimum version)
-	"addon_lastTestedNVDAVersion": "2026.3.1",
+	"addon_lastTestedNVDAVersion": "2026.3.3",
 	# Add-on update channel (default is None, denoting stable releases,
 	# and for development releases, use "dev".)
 	# Do not change unless you know what you are doing!

@@ -2,6 +2,12 @@
 
 ## Done
 
+- 2026-12-22: Prepared 0.5.0 release metadata: updated description and 0.5.0
+  changelog for pinch/taps, UIA scroll backend, horizontal UIA scrolling and
+  pointer behaviour; lastTestedNVDAVersion set to 2026.3.3. 32 tests pass.
+  Package `naturalTwoFingerScrolling-0.5.0.nvda-addon`, 85964 bytes, SHA256
+  `b80e6d1cf41b1206353f27b607edac505f06ea15b475fa09e564e99b809ec052`.
+
 - 2026-11-22: Repository scaffolded from the LangDetectSpeech template.
 - 2026-11-22: Momentum engine with velocity based tick mapping.
 - 2026-11-22: Two-finger flick bindings for text, object and browse touch modes.
