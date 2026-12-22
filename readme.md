@@ -44,6 +44,12 @@ fingers scrolls, not necessarily the window with the focus.
 By default a flick up scrolls forward, like Android and iOS, and the content
 moves with your fingers on both axes.
 
+Some applications, such as OpenCode Desktop, only accept synthetic mouse wheel
+events at the touch point after a pointer move made while no touch is active.
+Before the momentum glide starts, the add-on briefly nudges the pointer one
+pixel to the side and back to the touch point (unless pointer behaviour is set
+to "Do not move the pointer"). The final pointer position is unchanged.
+
 Sideways scrolling uses the horizontal mouse wheel. Browsers such as Brave,
 Chromium and Firefox honour it; File Explorer's file list and several text
 editors ignore it, so there sideways scrolling does nothing. If sideways

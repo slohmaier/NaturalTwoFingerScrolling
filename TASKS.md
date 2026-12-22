@@ -95,8 +95,18 @@
 - 2026-12-21: Published release v0.4.0 with the packaged add-on attached:
   https://github.com/slohmaier/NaturalTwoFingerScrolling/releases/tag/v0.4.0
 
+- 2026-12-22: Fixed momentum scrolling in OpenCode Desktop: that app ignores
+  wheel events at the touch point until the pointer moves while no touch is
+  active. `_nudgePointer` now moves the pointer one pixel and back (30 ms
+  apart, 20 ms settle) after the synthetic flick and before the glide starts,
+  unless pointer behaviour is off. Verified with injected two-finger swipes
+  while monitoring the timeline scroll position; the glide now moves it.
+
 ## Open
 
+- Follow-phase scrolling while the fingers are still down is still ignored by
+  OpenCode Desktop (it suppresses wheel events during active touch); check
+  whether this can be improved in the app or with a deferred follow buffer.
 - Test the scroll position tone on the Yoga in Brave, File Explorer and
   Settings; tune base frequency, tone length and amplitude if needed.
 - Test 0.5.0 on the Yoga: pinch zoom in Brave and Photos, two-finger tap, double

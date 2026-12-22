@@ -498,6 +498,18 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if settings["pointer"] == "restore" and self._restorePosition is None:
 			self._restorePosition = oldPosition
 
+	def _nudgePointer(self):
+		if config.conf[ADDON_SECTION]["pointer"] == "off":
+			return
+		try:
+			x, y = winUser.getCursorPos()
+			winUser.setCursorPos(x + 1, y)
+			time.sleep(0.03)
+			winUser.setCursorPos(x, y)
+			time.sleep(0.02)
+		except Exception:
+			log.debugWarning("Could not nudge the mouse pointer", exc_info=True)
+
 	def _onTouchDown(self, x, y):
 		# Called from the touch thread when two fingers touch the screen.
 		if self._hook is not None:
@@ -591,6 +603,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			% (name, abs(velocity), totalTicks, sign),
 		)
 		self._emitSyntheticFlick(axis, velocity)
+		self._nudgePointer()
 		self._startGlide(totalTicks, sign, isVertical)
 
 	def _emitSyntheticFlick(self, axis, velocity):
