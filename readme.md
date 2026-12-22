@@ -8,6 +8,11 @@ custom two-finger gesture processing.
 
 - Two-finger scrolling with live following and a gliding momentum tail, on the
   vertical axis and sideways.
+- Smart scroll backend: scrolls the control under the fingers directly through
+  its UI Automation ScrollPattern when available, so content follows the
+  fingers live even in applications that delay or suppress wheel events during
+  touch (for example OpenCode Desktop and Chromium-based windows). Falls back
+  to synthetic mouse wheel events elsewhere.
 - Scroll position tone: during scrolling and at the end, a short beep whose
   pitch follows the scroll position, using NVDA's progress-bar beep.
 - Pinch to zoom: two fingers apart or together zoom in and out with native
@@ -55,11 +60,12 @@ pointer move while no touch is active, it then briefly nudges the pointer one
 pixel to the side and back before the momentum glide (unless pointer behaviour
 is set to "Do not move the pointer").
 
-Sideways scrolling uses the horizontal mouse wheel. Browsers such as Brave,
-Chromium and Firefox honour it; File Explorer's file list and several text
-editors ignore it, so there sideways scrolling does nothing. If sideways
-scrolling runs the wrong way on your device, turn on "Reverse the sideways
-scrolling direction".
+Sideways scrolling uses the horizontal UI Automation scroll pattern when
+available and otherwise the horizontal mouse wheel. On the wheel fallback,
+browsers such as Brave, Chromium and Firefox honour it; File Explorer's file
+list and several text editors ignore it, so there sideways scrolling does
+nothing. If sideways scrolling runs the wrong way on your device, turn on
+"Reverse the sideways scrolling direction".
 
 Pinch two fingers together or apart to zoom in or out. The two finger
 contacts are injected as native Windows touch under your fingers, so
@@ -74,7 +80,8 @@ The add-on adds a category "Natural 2-finger scrolling" to NVDA's settings:
 - Scroll direction: natural (flick up scrolls forward) or traditional.
 - Scroll speed in percent: scales the gliding tail for a given lift speed.
 - Pointer behaviour: keep the pointer at the touch point, restore it after
-  the glide, or leave the pointer alone.
+  the glide, or leave the pointer alone. This applies to the wheel fallback
+  path; the UI Automation path leaves the pointer untouched.
 - Send only full wheel notches: for applications that ignore partial wheel
   deltas.
 - Content follows the two fingers while they move, and the sensitivity in

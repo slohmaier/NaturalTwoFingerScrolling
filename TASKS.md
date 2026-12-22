@@ -122,6 +122,10 @@
   text and blank-margin points: scrolling moved, the pointer stayed at
   500,300, and no errors were logged. 32 tests pass.
 
+- 2026-12-22: Updated README high-level features for the UIA scroll backend,
+  horizontal UIA scrolling and pointer behaviour only affecting the wheel
+  fallback.
+
 ## Open
 
 - Test the scroll position tone on the Yoga in Brave, File Explorer and
