@@ -47,12 +47,13 @@ moves with your fingers on both axes.
 When the content under the fingers exposes a UI Automation ScrollPattern (for
 example Chromium-based windows and OpenCode Desktop), the add-on prefers
 scrolling it directly through UI Automation at the touch point. This keeps the
-content following the fingers live and avoids applications that delay or
-ignore wheel events during touch. If no ScrollPattern is found, the add-on
-falls back to synthetic mouse wheel events; for applications such as OpenCode
-Desktop that only accept them after a pointer move while no touch is active,
-it then briefly nudges the pointer one pixel to the side and back before the
-momentum glide (unless pointer behaviour is set to "Do not move the pointer").
+content following the fingers live, avoids applications that delay or ignore
+wheel events during touch, and leaves the pointer where it is. If no
+ScrollPattern is found, the add-on falls back to synthetic mouse wheel events;
+for applications such as OpenCode Desktop that only accept them after a
+pointer move while no touch is active, it then briefly nudges the pointer one
+pixel to the side and back before the momentum glide (unless pointer behaviour
+is set to "Do not move the pointer").
 
 Sideways scrolling uses the horizontal mouse wheel. Browsers such as Brave,
 Chromium and Firefox honour it; File Explorer's file list and several text

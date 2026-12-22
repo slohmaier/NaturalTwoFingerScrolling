@@ -112,6 +112,16 @@
   moved smoothly during the drag and glide, no `Role.TEXT` or synthetic-flick
   errors. Pure helpers and tests added (32 tests pass).
 
+- 2026-12-22: Cleaned up the UIA path: the pointer is no longer moved or
+  nudged when UIA scrolling is active, so OpenCode Mouse Echo is not
+  triggered by starting a scroll. Replaced the unreliable UIA ElementFromPoint
+  walk with a cached per-window scroll container found by a UIA tree search
+  when the NVDA object chain at the touch point has no ScrollPattern (blank
+  gaps between messages). Removed duplicate backend preparation and renamed
+  the touchhook scroll callback to `onScrollDelta`/`_emitScroll`. Verified on
+  text and blank-margin points: scrolling moved, the pointer stayed at
+  500,300, and no errors were logged. 32 tests pass.
+
 ## Open
 
 - Test the scroll position tone on the Yoga in Brave, File Explorer and

@@ -84,13 +84,16 @@ ownCloud and is used to roll the setup out to other touch devices via
   built-in review mode gestures.
 - The wheel event targets the window under the mouse pointer, which is why the
   pointer is moved to the touch point.
-- UIA scroll backend: `_prepareScrollBackend` resolves the nearest scrollable
-  UIA ScrollPattern under the touch point (direct `ElementFromPoint` with
-  `GetParentElement` walk, then NVDA object parent walk fallback), computes
-  percent per wheel notch from view size and element extent, and scrolls with
-  `SetScrollPercent` during follow and glide. It falls back to wheel events
-  when no ScrollPattern is available. `_uiaScrollBy` runs only on the main
-  thread; follow deltas are queued from the touch thread.
+- UIA scroll backend: `_prepareScrollBackend` walks the NVDA object chain at
+  the touch point for a ScrollPattern. If the point is blank and that chain has
+  no scroll pattern, `_scrollContainerCache`/`_findScrollContainerInTree` find
+  the smallest scrollable element containing the point in the foreground
+  window's UIA tree and cache it per window. It computes percent per wheel notch
+  from view size and element extent, and scrolls with `SetScrollPercent` during
+  follow and glide. Wheel events are the fallback when no ScrollPattern is
+  available. `_uiaScrollBy` runs only on the main thread; follow deltas are
+  queued from the touch thread. The pointer is moved or nudged only on the wheel
+  fallback path.
 - Some applications (verified with OpenCode Desktop) ignore wheel events at the
   touch point until a pointer move happens while no touch is active. This only
   affects the wheel fallback: after the fingers lift and the synthetic flick is

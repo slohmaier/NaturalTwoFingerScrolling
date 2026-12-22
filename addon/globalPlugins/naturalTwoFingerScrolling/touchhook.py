@@ -107,7 +107,7 @@ class TouchHook:
 		onDown,
 		onStart,
 		onLift,
-		onScroll,
+		onScrollDelta,
 		onTaps,
 	):
 		self._isEnabled = isEnabled
@@ -117,7 +117,7 @@ class TouchHook:
 		self._onDown = onDown
 		self._onStart = onStart
 		self._onLift = onLift
-		self._onScroll = onScroll
+		self._onScrollDelta = onScrollDelta
 		self._onTaps = onTaps
 		self._originalUpdate = None
 		self._originalExecuteGesture = None
@@ -529,7 +529,7 @@ class TouchHook:
 			session["pendingY"] -= wheelDelta
 		else:
 			session["pendingX"] -= wheelDelta
-		self._sendWheel(wheelDelta, isVertical)
+		self._emitScroll(wheelDelta, isVertical)
 
 	def _notifyStart(self, x, y):
 		if self._onStart is None:
@@ -539,10 +539,10 @@ class TouchHook:
 		except Exception:
 			log.exception("NaturalScrolling: start callback failed")
 
-	def _sendWheel(self, wheelDelta, isVertical):
-		if self._onScroll is not None:
+	def _emitScroll(self, wheelDelta, isVertical):
+		if self._onScrollDelta is not None:
 			try:
-				self._onScroll(wheelDelta, isVertical)
+				self._onScrollDelta(wheelDelta, isVertical)
 			except Exception:
 				log.exception("NaturalScrolling: scroll callback failed")
 			return
@@ -573,7 +573,7 @@ class TouchHook:
 		isVertical = axis == momentum.AXIS_Y
 		pending = session["pendingY"] if isVertical else session["pendingX"]
 		if pending:
-			self._sendWheel(int(pending), isVertical)
+			self._emitScroll(int(pending), isVertical)
 		velocity = liftY if isVertical else liftX
 		if not isVertical and not self._isHorizontalEnabled():
 			velocity = 0.0

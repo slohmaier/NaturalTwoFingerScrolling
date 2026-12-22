@@ -183,77 +183,128 @@ def _scrollPercentFromElement(element, isVertical):
 	return info["percent"]
 
 
-def _elementExtent(element):
-	UIA = _uiaModule()
-	if UIA is None:
-		return 0.0, 0.0
-	try:
-		value = element.GetCurrentPropertyValue(UIA.UIA_BoundingRectanglePropertyId)
-	except Exception:
-		return 0.0, 0.0
+def _rectFromValue(value):
 	if value is None:
-		return 0.0, 0.0
+		return None
 	if hasattr(value, "width") and hasattr(value, "height"):
-		return float(value.width), float(value.height)
+		try:
+			left = float(getattr(value, "left", 0))
+			top = float(getattr(value, "top", 0))
+			return left, top, float(value.width), float(value.height)
+		except Exception:
+			return None
 	if hasattr(value, "right") and hasattr(value, "bottom"):
-		return float(value.right - value.left), float(value.bottom - value.top)
+		try:
+			return (
+				float(value.left),
+				float(value.top),
+				float(value.right - value.left),
+				float(value.bottom - value.top),
+			)
+		except Exception:
+			return None
 	try:
 		values = list(value)
 		if len(values) == 1 and hasattr(values[0], "__iter__"):
 			values = list(values[0])
 		if len(values) >= 4:
-			return float(values[2]), float(values[3])
+			return float(values[0]), float(values[1]), float(values[2]), float(values[3])
 	except Exception:
 		pass
-	return 0.0, 0.0
+	return None
 
 
-def _uiaParent(walker, element):
-	for name in ("GetParentElement", "getParentElement", "GetParent", "getParent"):
-		method = getattr(walker, name, None)
+def _elementRect(element, cached=False):
+	UIA = _uiaModule()
+	if UIA is None:
+		return None
+	try:
+		getter = element.GetCachedPropertyValue if cached else element.GetCurrentPropertyValue
+		value = getter(UIA.UIA_BoundingRectanglePropertyId)
+	except Exception:
+		return None
+	return _rectFromValue(value)
+
+
+def _call(obj, names, *args):
+	for name in names:
+		method = getattr(obj, name, None)
 		if method is not None:
-			return method(element)
-	raise AttributeError("GetParentElement")
+			return method(*args)
+	raise AttributeError(names[0])
 
 
-def _uiaScrollBackendAt(x, y):
-	"""Return (pattern, vertical, horizontal, width, height) at a screen point."""
+def _findScrollContainerInTree(windowHandle, x, y):
 	try:
 		import UIAHandler
-		from ctypes.wintypes import POINT
-	except Exception:
-		return None, None, None, 0.0, 0.0
-	try:
+
+		UIA = _uiaModule()
+		if UIA is None or not windowHandle:
+			return None
 		handler = UIAHandler.handler
 		client = handler.clientObject
-		element = client.ElementFromPoint(POINT(int(x), int(y)))
+		cache = _call(handler.baseCacheRequest, ("Clone", "clone"))
+		for propertyId in (UIA.UIA_BoundingRectanglePropertyId, UIA.UIA_ControlTypePropertyId):
+			try:
+				_call(cache, ("AddProperty", "addProperty"), propertyId)
+			except Exception:
+				pass
+		root = _call(
+			client,
+			("ElementFromHandleBuildCache", "elementFromHandleBuildCache"),
+			windowHandle,
+			cache,
+		)
+		if not root:
+			return None
+		condition = _call(client, ("CreateTrueCondition", "createTrueCondition"))
+		array = _call(
+			root,
+			("FindAllBuildCache", "findAllBuildCache"),
+			UIAHandler.TreeScope_Subtree,
+			condition,
+			cache,
+		)
+		count = getattr(array, "Length", None)
+		if count is None:
+			count = getattr(array, "length", 0)
+		best = None
+		for index in range(int(count or 0)):
+			try:
+				element = _call(array, ("GetElement", "getElement"), index)
+				rect = _elementRect(element, cached=True)
+				if rect is None:
+					continue
+				left, top, width, height = rect
+				if width <= 0 or height <= 0:
+					continue
+				if x < left or x > left + width or y < top or y > top + height:
+					continue
+				scrollPattern = _scrollPatternFromElement(element)
+				if scrollPattern is None:
+					continue
+				vertical = _scrollAxisInfo(scrollPattern, True)
+				horizontal = _scrollAxisInfo(scrollPattern, False)
+				if vertical is None and horizontal is None:
+					continue
+				area = width * height
+				if best is None or area < best[0]:
+					best = (
+						area,
+						element,
+						scrollPattern,
+						vertical,
+						horizontal,
+						width,
+						height,
+						rect,
+					)
+			except Exception:
+				continue
+		return best
 	except Exception:
-		return None, None, None, 0.0, 0.0
-	if not element:
-		return None, None, None, 0.0, 0.0
-	walker = getattr(handler, "baseTreeWalker", None)
-	if walker is None:
-		try:
-			walker = client.RawViewWalker
-		except Exception:
-			walker = None
-	visited = 0
-	while element is not None and visited < 40:
-		visited += 1
-		scrollPattern = _scrollPatternFromElement(element)
-		if scrollPattern is not None:
-			vertical = _scrollAxisInfo(scrollPattern, True)
-			horizontal = _scrollAxisInfo(scrollPattern, False)
-			if vertical is not None or horizontal is not None:
-				width, height = _elementExtent(element)
-				return scrollPattern, vertical, horizontal, width, height
-		if walker is None:
-			break
-		try:
-			element = _uiaParent(walker, element)
-		except Exception:
-			break
-	return None, None, None, 0.0, 0.0
+		log.debug("NaturalScrolling: UIA tree scroll lookup failed", exc_info=True)
+		return None
 
 
 def _fingerVelocity(gesture):
@@ -420,6 +471,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._uiaPattern = None
 		self._uiaAxes = {}
 		self._uiaPrepared = False
+		self._uiaBackendLogged = False
+		self._pointerMovedForSession = False
+		self._scrollContainerCache = {}
 		self._indicatorLastPlayed = 0.0
 		self._indicatorLastPercent = None
 		self._indicatorToken = 0
@@ -433,7 +487,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			onDown=self._onTouchDown,
 			onStart=self._onTouchStart,
 			onLift=self._onTouchLift,
-			onScroll=self._onFollowScroll,
+			onScrollDelta=self._onFollowScroll,
 			onTaps=self._onTaps,
 		)
 		if self._hook.install():
@@ -531,35 +585,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				pass
 		return width, height
 
-	def _prepareScrollBackend(self, x, y):
-		self._uiaPattern = None
-		self._uiaAxes = {}
-		self._uiaPrepared = True
-		scrollPattern, vertical, horizontal, width, height = _uiaScrollBackendAt(x, y)
-		if scrollPattern is None:
-			try:
-				obj = api.getDesktopObject().objectFromPoint(int(x), int(y))
-			except Exception:
-				log.debugWarning("NaturalScrolling: could not get the object at the touch point", exc_info=True)
-				obj = None
-			while obj is not None:
-				try:
-					element = getattr(obj, "UIAElement", None)
-					if element is not None:
-						scrollPattern = _scrollPatternFromElement(element)
-						if scrollPattern is not None:
-							vertical = _scrollAxisInfo(scrollPattern, True)
-							horizontal = _scrollAxisInfo(scrollPattern, False)
-							if vertical is not None or horizontal is not None:
-								width, height = self._objectExtent(obj)
-								break
-					obj = obj.parent
-				except Exception:
-					log.debug("NaturalScrolling: UIA scroll lookup failed", exc_info=True)
-					obj = None
-					break
-		if scrollPattern is None or (vertical is None and horizontal is None):
-			return
+	def _applyScrollBackend(self, scrollPattern, vertical, horizontal, width, height, x, y):
 		if vertical is not None:
 			vertical["percentPerNotch"] = momentum.percentPerNotch(vertical["viewSize"], height)
 		if horizontal is not None:
@@ -570,7 +596,111 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._uiaAxes["vertical"] = vertical
 		if horizontal is not None:
 			self._uiaAxes["horizontal"] = horizontal
-		log.debug("NaturalScrolling: UIA scroll backend pointer=(%d,%d)" % (x, y))
+		if not self._uiaBackendLogged:
+			self._uiaBackendLogged = True
+			log.info("NaturalScrolling: UIA scroll backend active pointer=(%d,%d)" % (x, y))
+
+	def _scrollBackendFromCacheOrTree(self, x, y):
+		try:
+			windowHandle = winUser.getForegroundWindow()
+		except Exception:
+			windowHandle = 0
+		cached = self._scrollContainerCache.get(windowHandle) if windowHandle else None
+		rect = None
+		if cached is not None:
+			rect = _elementRect(cached.get("element"))
+			if rect is None:
+				rect = cached.get("rect")
+			if rect is None:
+				self._scrollContainerCache.pop(windowHandle, None)
+				cached = None
+			else:
+				left, top, width, height = rect
+				cached["rect"] = rect
+				cached["width"] = width
+				cached["height"] = height
+				if (
+					width <= 0
+					or height <= 0
+					or x < left
+					or x > left + width
+					or y < top
+					or y > top + height
+				):
+					cached = None
+		if cached is not None:
+			pattern = cached["pattern"]
+			vertical = _scrollAxisInfo(pattern, True)
+			horizontal = _scrollAxisInfo(pattern, False)
+			if vertical is not None or horizontal is not None:
+				return pattern, vertical, horizontal, cached["width"], cached["height"]
+			self._scrollContainerCache.pop(windowHandle, None)
+		if not windowHandle:
+			return None
+		found = _findScrollContainerInTree(windowHandle, x, y)
+		if not found:
+			return None
+		(
+			_area,
+			element,
+			scrollPattern,
+			vertical,
+			horizontal,
+			width,
+			height,
+			rect,
+		) = found
+		if len(self._scrollContainerCache) >= 8:
+			self._scrollContainerCache.clear()
+		self._scrollContainerCache[windowHandle] = {
+			"element": element,
+			"pattern": scrollPattern,
+			"rect": rect,
+			"width": width,
+			"height": height,
+		}
+		return scrollPattern, vertical, horizontal, width, height
+
+	def _prepareScrollBackend(self, x, y):
+		self._uiaPattern = None
+		self._uiaAxes = {}
+		self._uiaPrepared = True
+		self._pointerMovedForSession = False
+		scrollPattern = None
+		vertical = None
+		horizontal = None
+		width = height = 0.0
+		try:
+			obj = api.getDesktopObject().objectFromPoint(int(x), int(y))
+		except Exception:
+			log.debugWarning("NaturalScrolling: could not get the object at the touch point", exc_info=True)
+			obj = None
+		while obj is not None:
+			try:
+				element = getattr(obj, "UIAElement", None)
+				if element is not None:
+					candidate = _scrollPatternFromElement(element)
+					if candidate is not None:
+						candidateVertical = _scrollAxisInfo(candidate, True)
+						candidateHorizontal = _scrollAxisInfo(candidate, False)
+						if candidateVertical is not None or candidateHorizontal is not None:
+							scrollPattern = candidate
+							vertical = candidateVertical
+							horizontal = candidateHorizontal
+							width, height = self._objectExtent(obj)
+							break
+				obj = obj.parent
+			except Exception:
+				log.debug("NaturalScrolling: UIA scroll lookup failed", exc_info=True)
+				obj = None
+				break
+		if scrollPattern is None or (vertical is None and horizontal is None):
+			backend = self._scrollBackendFromCacheOrTree(x, y)
+			if backend is not None:
+				scrollPattern, vertical, horizontal, width, height = backend
+		if scrollPattern is None or (vertical is None and horizontal is None):
+			return
+		self._applyScrollBackend(scrollPattern, vertical, horizontal, width, height, x, y)
 
 	def _uiaScrollBy(self, wheelDelta, isVertical):
 		if not wheelDelta or self._uiaPattern is None:
@@ -621,11 +751,24 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			log.exception("NaturalScrolling: could not send a wheel event")
 			return False
 
+	def _ensurePointerForWheel(self):
+		if self._uiaPattern is not None or self._pointerMovedForSession:
+			return
+		if self._scrollPoint is None:
+			return
+		self._movePointer(self._scrollPoint[0], self._scrollPoint[1])
+		self._pointerMovedForSession = True
+
+	def _prepareFollowScroll(self, x, y):
+		if not self._uiaPrepared:
+			self._resetUiaBackend()
+			self._prepareScrollBackend(x, y)
+		self._ensurePointerForWheel()
+
 	def _dispatchFollowScroll(self, wheelDelta, isVertical):
 		if self._scrollPoint is None:
 			return
-		if not self._uiaPrepared:
-			self._prepareScrollBackend(self._scrollPoint[0], self._scrollPoint[1])
+		self._prepareFollowScroll(self._scrollPoint[0], self._scrollPoint[1])
 		self._performScroll(wheelDelta, isVertical)
 		if config.conf[ADDON_SECTION]["scrollIndicator"]:
 			self._indicatorTick(isVertical)
@@ -764,7 +907,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._cancelAnimation()
 		self._scrollPoint = None
 		self._resetUiaBackend()
-		core.callLater(0, self._prepareScrollBackend, x, y)
+		self._pointerMovedForSession = False
 		self._indicatorLastPlayed = 0.0
 		self._indicatorLastPercent = None
 		self._indicatorToken += 1
@@ -773,9 +916,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		# Called from the touch thread when the gesture locks to scroll or pinch.
 		self._cancelAnimation()
 		self._resetIndicator(x, y)
-		if not self._uiaPrepared:
-			core.callLater(0, self._prepareScrollBackend, x, y)
-		self._movePointer(int(x), int(y))
+		core.callLater(0, self._prepareFollowScroll, int(x), int(y))
 		log.info(
 			"NaturalScrolling: follow start pointer=(%d,%d) px/tick=%d"
 			% (x, y, config.conf[ADDON_SECTION]["followPixelsPerTick"]),
@@ -852,8 +993,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			% (name, abs(velocity), totalTicks, sign),
 		)
 		self._emitSyntheticFlick(axis, velocity)
-		if not self._uiaPrepared and self._scrollPoint is not None:
-			self._prepareScrollBackend(self._scrollPoint[0], self._scrollPoint[1])
+		if self._scrollPoint is not None:
+			self._prepareFollowScroll(self._scrollPoint[0], self._scrollPoint[1])
 		if self._uiaPattern is None:
 			self._nudgePointer()
 		self._startGlide(totalTicks, sign, isVertical)
@@ -922,11 +1063,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		forward = flickUp if natural else not flickUp
 		# Wheel up is positive and scrolls backwards, wheel down scrolls forwards.
 		sign = -1 if forward else 1
-		self._movePointer(gesture.x, gesture.y)
 		self._logGesture(gesture, "vertical", velocityY, totalTicks)
 		self._resetIndicator(gesture.x, gesture.y)
 		self._resetUiaBackend()
-		self._prepareScrollBackend(gesture.x, gesture.y)
+		self._prepareFollowScroll(gesture.x, gesture.y)
 		self._startGlide(totalTicks, sign, isVertical=True)
 
 	def _scrollHorizontal(self, gesture, toLeft, fixedTicks=None):
@@ -946,11 +1086,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		# The content follows the fingers: a flick to the left moves it left,
 		# and the horizontal wheel is defined the other way round.
 		sign = (1 if toLeft else -1) * directionSign
-		self._movePointer(gesture.x, gesture.y)
 		self._logGesture(gesture, "horizontal", velocityX, totalTicks)
 		self._resetIndicator(gesture.x, gesture.y)
 		self._resetUiaBackend()
-		self._prepareScrollBackend(gesture.x, gesture.y)
+		self._prepareFollowScroll(gesture.x, gesture.y)
 		self._startGlide(totalTicks, sign, isVertical=False)
 
 	def _logGesture(self, gesture, axisName, velocity, totalTicks):
