@@ -94,3 +94,21 @@ def test_axis_lock_picks_the_dominant_direction():
 	assert momentum.lockAxis(-40, 5) == momentum.AXIS_X
 	assert momentum.lockAxis(5, -40) == momentum.AXIS_Y
 	assert momentum.lockAxis(5, 40) == momentum.AXIS_Y
+
+
+def test_percent_per_notch_uses_view_size_and_extent():
+	value = momentum.percentPerNotch(5.0, 777.0)
+	assert abs(value - (120.0 / 777.0 * 5.0)) < 1e-9
+	assert momentum.percentPerNotch(0, 777.0) == momentum.DEFAULT_PERCENT_PER_NOTCH
+	assert momentum.percentPerNotch(5.0, 0) == momentum.DEFAULT_PERCENT_PER_NOTCH
+	assert momentum.percentPerNotch(5.0, 1) == momentum.MAX_PERCENT_PER_NOTCH
+
+
+def test_scroll_percent_target_directions_and_clamping():
+	notch = 0.8
+	assert abs(momentum.scrollPercentTarget(50, 120, notch, True) - 49.2) < 1e-9
+	assert abs(momentum.scrollPercentTarget(50, -120, notch, True) - 50.8) < 1e-9
+	assert abs(momentum.scrollPercentTarget(50, 120, notch, False) - 50.8) < 1e-9
+	assert abs(momentum.scrollPercentTarget(50, -120, notch, False) - 49.2) < 1e-9
+	assert momentum.scrollPercentTarget(0.2, 120, notch, True) == 0.0
+	assert momentum.scrollPercentTarget(99.8, -120, notch, True) == 100.0

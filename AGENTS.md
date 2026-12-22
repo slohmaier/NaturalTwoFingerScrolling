@@ -84,12 +84,19 @@ ownCloud and is used to roll the setup out to other touch devices via
   built-in review mode gestures.
 - The wheel event targets the window under the mouse pointer, which is why the
   pointer is moved to the touch point.
+- UIA scroll backend: `_prepareScrollBackend` resolves the nearest scrollable
+  UIA ScrollPattern under the touch point (direct `ElementFromPoint` with
+  `GetParentElement` walk, then NVDA object parent walk fallback), computes
+  percent per wheel notch from view size and element extent, and scrolls with
+  `SetScrollPercent` during follow and glide. It falls back to wheel events
+  when no ScrollPattern is available. `_uiaScrollBy` runs only on the main
+  thread; follow deltas are queued from the touch thread.
 - Some applications (verified with OpenCode Desktop) ignore wheel events at the
-  touch point until a pointer move happens while no touch is active. After the
-  fingers lift and the synthetic flick is emitted, `_nudgePointer` moves the
-  pointer one pixel and back (30 ms apart, then 20 ms settle) before the glide
-  starts, unless pointer behaviour is `off`. Follow-phase wheel events while the
-  fingers are still down may still be ignored by such applications.
+  touch point until a pointer move happens while no touch is active. This only
+  affects the wheel fallback: after the fingers lift and the synthetic flick is
+  emitted, `_nudgePointer` moves the pointer one pixel and back (30 ms apart,
+  then 20 ms settle) before the glide starts, unless pointer behaviour is `off`
+  or the UIA backend is active.
 - Partial wheel deltas are honoured by Chromium and most Win32 apps; the
   "full notches" option covers applications that are not.
 - The horizontal axis uses `MOUSEEVENTF_HWHEEL`. Browsers (Brave, Chromium,

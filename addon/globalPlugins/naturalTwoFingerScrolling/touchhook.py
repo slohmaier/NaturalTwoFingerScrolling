@@ -540,16 +540,16 @@ class TouchHook:
 			log.exception("NaturalScrolling: start callback failed")
 
 	def _sendWheel(self, wheelDelta, isVertical):
+		if self._onScroll is not None:
+			try:
+				self._onScroll(wheelDelta, isVertical)
+			except Exception:
+				log.exception("NaturalScrolling: scroll callback failed")
+			return
 		try:
 			mouseHandler.scrollMouseWheel(wheelDelta, isVertical=isVertical)
 		except Exception:
 			log.exception("NaturalScrolling: could not send a wheel event")
-			return
-		if self._onScroll is not None:
-			try:
-				self._onScroll(isVertical)
-			except Exception:
-				log.exception("NaturalScrolling: scroll callback failed")
 
 	def _endSession(self):
 		session, self._session = self._session, None

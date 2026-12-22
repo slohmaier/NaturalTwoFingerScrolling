@@ -23,6 +23,16 @@ DECAY = 1.8
 #: Wheel delta units per notch, as defined by Windows.
 WHEEL_DELTA_UNITS = 120
 
+#: Roughly how many content pixels one standard wheel notch scrolls.
+WHEEL_SCROLL_PIXELS = 120.0
+
+#: Percent per notch used when the view size or extent is unknown.
+DEFAULT_PERCENT_PER_NOTCH = 0.8
+
+#: Bounds for the derived percent per notch.
+MIN_PERCENT_PER_NOTCH = 0.05
+MAX_PERCENT_PER_NOTCH = 10.0
+
 #: Finger movement in pixels after which the dominant axis of a gesture wins.
 AXIS_LOCK_THRESHOLD_PX = 12.0
 
@@ -95,6 +105,45 @@ def durationForTicks(totalTicks):
 	"""Return a sensible animation duration for the given amount of wheel ticks."""
 	duration = DURATION_BASE_MS + int(DURATION_PER_TICK_MS * max(0.0, float(totalTicks)))
 	return max(DURATION_BASE_MS, min(DURATION_MAX_MS, duration))
+
+
+def percentPerNotch(viewSizePercent, extentPixels, wheelPixels=WHEEL_SCROLL_PIXELS):
+	"""Return how many scroll percent one wheel notch covers.
+
+	UIA exposes the viewport size as a percentage of the scrollable content.
+	Multiplying by the wheel step in content pixels and dividing by the
+	scrollable element extent converts that step into percent for a given axis.
+	"""
+	try:
+		viewSize = float(viewSizePercent)
+		extent = float(extentPixels)
+		pixels = float(wheelPixels)
+	except (TypeError, ValueError):
+		return DEFAULT_PERCENT_PER_NOTCH
+	if viewSize <= 0 or extent <= 0 or pixels <= 0:
+		return DEFAULT_PERCENT_PER_NOTCH
+	value = pixels / extent * viewSize
+	return max(MIN_PERCENT_PER_NOTCH, min(MAX_PERCENT_PER_NOTCH, value))
+
+
+def scrollPercentTarget(currentPercent, wheelDelta, percentPerNotch, isVertical=True):
+	"""Return the target ScrollPattern percent for a wheel delta.
+
+	Positive vertical wheel deltas scroll backward (toward 0 percent), while
+	positive horizontal wheel deltas scroll forward (toward 100 percent).
+	The result is clamped to the valid 0..100 range.
+	"""
+	try:
+		current = float(currentPercent)
+	except (TypeError, ValueError):
+		current = 0.0
+	try:
+		notch = float(percentPerNotch)
+		delta = float(wheelDelta) / WHEEL_DELTA_UNITS * notch
+	except (TypeError, ValueError):
+		delta = 0.0
+	target = current - delta if isVertical else current + delta
+	return max(0.0, min(100.0, target))
 
 
 def buildSteps(totalTicks, durationMs=320, intervalMs=INTERVAL_MS, decay=DECAY):

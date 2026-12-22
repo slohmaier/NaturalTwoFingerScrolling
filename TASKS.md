@@ -102,11 +102,18 @@
   unless pointer behaviour is off. Verified with injected two-finger swipes
   while monitoring the timeline scroll position; the glide now moves it.
 
+- 2026-12-22: Added a UIA ScrollPattern scroll backend for live follow and
+  momentum when available (OpenCode Desktop, Chromium-based windows). It
+  resolves the scroll container under the touch point with UIA
+  `ElementFromPoint`/`GetParentElement` plus NVDA object parent fallback,
+  converts wheel units to percent via view size and element extent, and uses
+  `SetScrollPercent` immediately during the drag and glide. Wheel events remain
+  the fallback. Verified with injected touch in OpenCode Desktop: the timeline
+  moved smoothly during the drag and glide, no `Role.TEXT` or synthetic-flick
+  errors. Pure helpers and tests added (32 tests pass).
+
 ## Open
 
-- Follow-phase scrolling while the fingers are still down is still ignored by
-  OpenCode Desktop (it suppresses wheel events during active touch); check
-  whether this can be improved in the app or with a deferred follow buffer.
 - Test the scroll position tone on the Yoga in Brave, File Explorer and
   Settings; tune base frequency, tone length and amplitude if needed.
 - Test 0.5.0 on the Yoga: pinch zoom in Brave and Photos, two-finger tap, double

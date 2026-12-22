@@ -111,15 +111,27 @@ _FALLBACK_SCROLL_GESTURES = (
 )
 
 
-def _scrollPercentFromElement(element, isVertical):
-	"""Return the scroll position of a UIA element in percent, or None."""
+UIA_PERCENT_STEP = 0.04
+
+
+def _uiaModule():
 	try:
 		from comInterfaces import UIAutomationClient as UIA
+
+		return UIA
 	except ImportError:
 		try:
 			from comtypes.gen import UIAutomationClient as UIA
+
+			return UIA
 		except ImportError:
 			return None
+
+
+def _scrollPatternFromElement(element):
+	UIA = _uiaModule()
+	if UIA is None:
+		return None
 	try:
 		pattern = element.GetCurrentPattern(UIA.UIA_ScrollPatternId)
 	except Exception:
@@ -127,24 +139,121 @@ def _scrollPercentFromElement(element, isVertical):
 	if not pattern:
 		return None
 	try:
-		scrollPattern = pattern.QueryInterface(UIA.IUIAutomationScrollPattern)
-		scrollable = (
-			scrollPattern.CurrentVerticallyScrollable
-			if isVertical
-			else scrollPattern.CurrentHorizontallyScrollable
-		)
-		if not scrollable:
-			return None
-		percent = (
-			scrollPattern.CurrentVerticalScrollPercent
-			if isVertical
-			else scrollPattern.CurrentHorizontalScrollPercent
-		)
+		return pattern.QueryInterface(UIA.IUIAutomationScrollPattern)
 	except Exception:
 		return None
-	if percent is None or percent < 0 or percent > 100:
+
+
+def _scrollAxisInfo(scrollPattern, isVertical):
+	try:
+		if isVertical:
+			scrollable = bool(scrollPattern.CurrentVerticallyScrollable)
+			percent = scrollPattern.CurrentVerticalScrollPercent
+			viewSize = scrollPattern.CurrentVerticalViewSize
+		else:
+			scrollable = bool(scrollPattern.CurrentHorizontallyScrollable)
+			percent = scrollPattern.CurrentHorizontalScrollPercent
+			viewSize = scrollPattern.CurrentHorizontalViewSize
+	except Exception:
 		return None
-	return float(percent)
+	if not scrollable or percent is None or percent < 0 or percent > 100:
+		return None
+	try:
+		viewSize = float(viewSize)
+	except (TypeError, ValueError):
+		viewSize = 0.0
+	if viewSize < 0:
+		viewSize = 0.0
+	return {
+		"percent": float(percent),
+		"viewSize": viewSize,
+		"pending": 0.0,
+		"percentPerNotch": momentum.DEFAULT_PERCENT_PER_NOTCH,
+	}
+
+
+def _scrollPercentFromElement(element, isVertical):
+	"""Return the scroll position of a UIA element in percent, or None."""
+	scrollPattern = _scrollPatternFromElement(element)
+	if scrollPattern is None:
+		return None
+	info = _scrollAxisInfo(scrollPattern, isVertical)
+	if info is None:
+		return None
+	return info["percent"]
+
+
+def _elementExtent(element):
+	UIA = _uiaModule()
+	if UIA is None:
+		return 0.0, 0.0
+	try:
+		value = element.GetCurrentPropertyValue(UIA.UIA_BoundingRectanglePropertyId)
+	except Exception:
+		return 0.0, 0.0
+	if value is None:
+		return 0.0, 0.0
+	if hasattr(value, "width") and hasattr(value, "height"):
+		return float(value.width), float(value.height)
+	if hasattr(value, "right") and hasattr(value, "bottom"):
+		return float(value.right - value.left), float(value.bottom - value.top)
+	try:
+		values = list(value)
+		if len(values) == 1 and hasattr(values[0], "__iter__"):
+			values = list(values[0])
+		if len(values) >= 4:
+			return float(values[2]), float(values[3])
+	except Exception:
+		pass
+	return 0.0, 0.0
+
+
+def _uiaParent(walker, element):
+	for name in ("GetParentElement", "getParentElement", "GetParent", "getParent"):
+		method = getattr(walker, name, None)
+		if method is not None:
+			return method(element)
+	raise AttributeError("GetParentElement")
+
+
+def _uiaScrollBackendAt(x, y):
+	"""Return (pattern, vertical, horizontal, width, height) at a screen point."""
+	try:
+		import UIAHandler
+		from ctypes.wintypes import POINT
+	except Exception:
+		return None, None, None, 0.0, 0.0
+	try:
+		handler = UIAHandler.handler
+		client = handler.clientObject
+		element = client.ElementFromPoint(POINT(int(x), int(y)))
+	except Exception:
+		return None, None, None, 0.0, 0.0
+	if not element:
+		return None, None, None, 0.0, 0.0
+	walker = getattr(handler, "baseTreeWalker", None)
+	if walker is None:
+		try:
+			walker = client.RawViewWalker
+		except Exception:
+			walker = None
+	visited = 0
+	while element is not None and visited < 40:
+		visited += 1
+		scrollPattern = _scrollPatternFromElement(element)
+		if scrollPattern is not None:
+			vertical = _scrollAxisInfo(scrollPattern, True)
+			horizontal = _scrollAxisInfo(scrollPattern, False)
+			if vertical is not None or horizontal is not None:
+				width, height = _elementExtent(element)
+				return scrollPattern, vertical, horizontal, width, height
+		if walker is None:
+			break
+		try:
+			element = _uiaParent(walker, element)
+		except Exception:
+			break
+	return None, None, None, 0.0, 0.0
 
 
 def _fingerVelocity(gesture):
@@ -308,6 +417,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._touchReleasedForLock = False
 		self._lockPollGeneration = 0
 		self._scrollPoint = None
+		self._uiaPattern = None
+		self._uiaAxes = {}
+		self._uiaPrepared = False
 		self._indicatorLastPlayed = 0.0
 		self._indicatorLastPercent = None
 		self._indicatorToken = 0
@@ -393,13 +505,146 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._indicatorLastPercent = None
 		self._indicatorToken += 1
 
-	def _onFollowScroll(self, isVertical):
-		# Called from the touch thread after a wheel event while following.
-		if not config.conf[ADDON_SECTION]["scrollIndicator"]:
+	def _onFollowScroll(self, wheelDelta, isVertical):
+		# Called from the touch thread for each scroll delta while following.
+		core.callLater(0, self._dispatchFollowScroll, wheelDelta, isVertical)
+
+	def _resetUiaBackend(self):
+		self._uiaPattern = None
+		self._uiaAxes = {}
+		self._uiaPrepared = False
+
+	def _objectExtent(self, obj):
+		width = height = 0.0
+		try:
+			location = getattr(obj, "location", None)
+			if location is not None:
+				width = float(getattr(location, "width", 0) or 0)
+				height = float(getattr(location, "height", 0) or 0)
+		except Exception:
+			pass
+		if width <= 0 or height <= 0:
+			try:
+				width = float(getattr(obj, "width", 0) or 0)
+				height = float(getattr(obj, "height", 0) or 0)
+			except Exception:
+				pass
+		return width, height
+
+	def _prepareScrollBackend(self, x, y):
+		self._uiaPattern = None
+		self._uiaAxes = {}
+		self._uiaPrepared = True
+		scrollPattern, vertical, horizontal, width, height = _uiaScrollBackendAt(x, y)
+		if scrollPattern is None:
+			try:
+				obj = api.getDesktopObject().objectFromPoint(int(x), int(y))
+			except Exception:
+				log.debugWarning("NaturalScrolling: could not get the object at the touch point", exc_info=True)
+				obj = None
+			while obj is not None:
+				try:
+					element = getattr(obj, "UIAElement", None)
+					if element is not None:
+						scrollPattern = _scrollPatternFromElement(element)
+						if scrollPattern is not None:
+							vertical = _scrollAxisInfo(scrollPattern, True)
+							horizontal = _scrollAxisInfo(scrollPattern, False)
+							if vertical is not None or horizontal is not None:
+								width, height = self._objectExtent(obj)
+								break
+					obj = obj.parent
+				except Exception:
+					log.debug("NaturalScrolling: UIA scroll lookup failed", exc_info=True)
+					obj = None
+					break
+		if scrollPattern is None or (vertical is None and horizontal is None):
 			return
-		core.callLater(0, self._indicatorTick, isVertical)
+		if vertical is not None:
+			vertical["percentPerNotch"] = momentum.percentPerNotch(vertical["viewSize"], height)
+		if horizontal is not None:
+			horizontal["percentPerNotch"] = momentum.percentPerNotch(horizontal["viewSize"], width)
+		self._uiaPattern = scrollPattern
+		self._uiaAxes = {}
+		if vertical is not None:
+			self._uiaAxes["vertical"] = vertical
+		if horizontal is not None:
+			self._uiaAxes["horizontal"] = horizontal
+		log.debug("NaturalScrolling: UIA scroll backend pointer=(%d,%d)" % (x, y))
+
+	def _uiaScrollBy(self, wheelDelta, isVertical):
+		if not wheelDelta or self._uiaPattern is None:
+			return False
+		axis = self._uiaAxes.get("vertical" if isVertical else "horizontal")
+		if axis is None:
+			return False
+		notch = axis.get("percentPerNotch") or momentum.DEFAULT_PERCENT_PER_NOTCH
+		try:
+			delta = float(wheelDelta) / momentum.WHEEL_DELTA_UNITS * notch
+		except (TypeError, ValueError):
+			return False
+		if isVertical:
+			delta = -delta
+		pending = axis.get("pending", 0.0) + delta
+		if abs(pending) < UIA_PERCENT_STEP:
+			axis["pending"] = pending
+			return True
+		current = axis["percent"]
+		target = max(0.0, min(100.0, current + pending))
+		if abs(target - current) < 1e-4:
+			axis["pending"] = 0.0
+			return True
+		try:
+			if isVertical:
+				self._uiaPattern.SetScrollPercent(-1.0, target)
+			else:
+				self._uiaPattern.SetScrollPercent(target, -1.0)
+		except Exception:
+			log.debug("NaturalScrolling: UIA scroll failed, falling back to wheel", exc_info=True)
+			self._uiaPattern = None
+			self._uiaAxes = {}
+			return False
+		axis["percent"] = target
+		axis["pending"] = 0.0
+		return True
+
+	def _performScroll(self, wheelDelta, isVertical):
+		wheelDelta = int(wheelDelta)
+		if not wheelDelta:
+			return True
+		if self._uiaScrollBy(wheelDelta, isVertical):
+			return True
+		try:
+			mouseHandler.scrollMouseWheel(wheelDelta, isVertical=isVertical)
+			return True
+		except Exception:
+			log.exception("NaturalScrolling: could not send a wheel event")
+			return False
+
+	def _dispatchFollowScroll(self, wheelDelta, isVertical):
+		if self._scrollPoint is None:
+			return
+		if not self._uiaPrepared:
+			self._prepareScrollBackend(self._scrollPoint[0], self._scrollPoint[1])
+		self._performScroll(wheelDelta, isVertical)
+		if config.conf[ADDON_SECTION]["scrollIndicator"]:
+			self._indicatorTick(isVertical)
 
 	def _scrollPercentAt(self, isVertical):
+		pattern = self._uiaPattern
+		if pattern is not None:
+			axis = self._uiaAxes.get("vertical" if isVertical else "horizontal")
+			if axis is not None:
+				try:
+					percent = (
+						pattern.CurrentVerticalScrollPercent
+						if isVertical
+						else pattern.CurrentHorizontalScrollPercent
+					)
+					if percent is not None and 0 <= percent <= 100:
+						return float(percent)
+				except Exception:
+					return axis.get("percent")
 		point = self._scrollPoint
 		if point is None:
 			return None
@@ -518,6 +763,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._twoFingerOrigin = (x, y)
 		self._cancelAnimation()
 		self._scrollPoint = None
+		self._resetUiaBackend()
+		core.callLater(0, self._prepareScrollBackend, x, y)
 		self._indicatorLastPlayed = 0.0
 		self._indicatorLastPercent = None
 		self._indicatorToken += 1
@@ -526,6 +773,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		# Called from the touch thread when the gesture locks to scroll or pinch.
 		self._cancelAnimation()
 		self._resetIndicator(x, y)
+		if not self._uiaPrepared:
+			core.callLater(0, self._prepareScrollBackend, x, y)
 		self._movePointer(int(x), int(y))
 		log.info(
 			"NaturalScrolling: follow start pointer=(%d,%d) px/tick=%d"
@@ -603,7 +852,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			% (name, abs(velocity), totalTicks, sign),
 		)
 		self._emitSyntheticFlick(axis, velocity)
-		self._nudgePointer()
+		if not self._uiaPrepared and self._scrollPoint is not None:
+			self._prepareScrollBackend(self._scrollPoint[0], self._scrollPoint[1])
+		if self._uiaPattern is None:
+			self._nudgePointer()
 		self._startGlide(totalTicks, sign, isVertical)
 
 	def _emitSyntheticFlick(self, axis, velocity):
@@ -673,6 +925,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._movePointer(gesture.x, gesture.y)
 		self._logGesture(gesture, "vertical", velocityY, totalTicks)
 		self._resetIndicator(gesture.x, gesture.y)
+		self._resetUiaBackend()
+		self._prepareScrollBackend(gesture.x, gesture.y)
 		self._startGlide(totalTicks, sign, isVertical=True)
 
 	def _scrollHorizontal(self, gesture, toLeft, fixedTicks=None):
@@ -695,6 +949,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._movePointer(gesture.x, gesture.y)
 		self._logGesture(gesture, "horizontal", velocityX, totalTicks)
 		self._resetIndicator(gesture.x, gesture.y)
+		self._resetUiaBackend()
+		self._prepareScrollBackend(gesture.x, gesture.y)
 		self._startGlide(totalTicks, sign, isVertical=False)
 
 	def _logGesture(self, gesture, axisName, velocity, totalTicks):
@@ -723,10 +979,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			wheelDelta = int(self._pendingDelta)
 		self._pendingDelta -= wheelDelta
 		if wheelDelta:
-			try:
-				mouseHandler.scrollMouseWheel(wheelDelta, isVertical=self._isVertical)
-			except Exception:
-				log.exception("Could not send a wheel event")
+			if not self._performScroll(wheelDelta, self._isVertical):
 				self._cancelAnimation()
 				return
 			self._indicatorTick(self._isVertical)
@@ -737,10 +990,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	def _finishAnimation(self):
 		if self._pendingDelta:
-			try:
-				mouseHandler.scrollMouseWheel(int(self._pendingDelta), isVertical=self._isVertical)
-			except Exception:
-				log.exception("Could not send the last wheel event")
+			self._performScroll(int(self._pendingDelta), self._isVertical)
 		self._steps = []
 		self._pendingDelta = 0.0
 		self._restorePointer()
