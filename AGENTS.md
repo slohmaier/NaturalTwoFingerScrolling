@@ -47,6 +47,17 @@ Python's `markdown` module for the readme HTML.
   after the glide according to the pointer setting. Falls back to the legacy
   UIA/wheel path when disabled, when `fullNotches` is on, or when SendInput
   fails.
+- `touchscroll.py` - native touch-drag backend for OpenCode Desktop
+  (`touchScrollBackend = True`). When the foreground process name contains
+  `opencode`, touch gestures lock to scroll and the add-on injects two touch
+  contacts through the existing `touchinject.TouchInjector`, moving them with
+  raw finger deltas for native Chromium touch scrolling; on lift the contacts
+  are released and Chromium handles inertia. Falls back to the wheel worker if
+  injection fails. Other apps continue to use the wheel worker.
+- Startup warning in `_checkSwallowedBindings` uses `bindings.py` to list
+  swallowed two-finger gestures that are also bound in NVDA, suggests
+  remapping review mode to three-finger flick up/down and word navigation to
+  three-finger flick left/right, and offers Open Input Gestures.
 - Flick velocity is estimated from our own recent midpoint samples in
   `momentum.recentVelocity`: last 120 ms window, median-filtered intervals,
   zero when the finger was stationary before lift. `momentum.isFlick` requires

@@ -30,11 +30,14 @@ from scriptHandler import script
 from utils import security
 from utils.security import objectBelowLockScreenAndWindowsIsLocked
 
+from . import bindings
 from . import follow
 from . import indicator
 from . import momentum
 from . import touchhook
+from . import touchinject
 from . import touchpad
+from . import touchscroll
 from . import wheel
 
 ADDON_SECTION = "naturalTwoFingerScrolling"
@@ -53,6 +56,7 @@ CONFIG_SPEC = {
 	"scrollIndicator": "boolean(default=True)",
 	"pinchZoom": "boolean(default=True)",
 	"touchpadBackend": "boolean(default=False)",
+	"touchScrollBackend": "boolean(default=True)",
 	"wheelWorker": "boolean(default=True)",
 	"scrollGain": "float(0.25, 4.0, default=1.0)",
 	"hideInputGesturesWarning": "boolean(default=False)",
@@ -494,6 +498,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._wheel = wheel.WheelInjector()
 		if self._wheel.available:
 			log.info("NaturalScrolling: wheel worker backend available")
+		self._touchScroll = touchinject.TouchInjector()
 		self._hook = touchhook.TouchHook(
 			isEnabled=lambda: config.conf[ADDON_SECTION]["follow"],
 			getPixelsPerTick=lambda: config.conf[ADDON_SECTION]["followPixelsPerTick"],
@@ -515,6 +520,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		security.post_sessionLockStateChanged.register(self._onSessionLockStateChanged)
 		inputCore.decide_executeGesture.register(self._onGesture)
 		NVDASettingsDialog.categoryClasses.append(NaturalScrollingPanel)
+		core.callLater(2500, self._checkSwallowedBindings)
 
 	def terminate(self):
 		security.post_sessionLockStateChanged.unregister(self._onSessionLockStateChanged)
@@ -527,6 +533,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if self._wheel is not None:
 			self._wheel.terminate()
 			self._wheel = None
+		if self._touchScroll is not None:
+			self._touchScroll.cancel()
+			self._touchScroll = None
 		inputCore.decide_executeGesture.unregister(self._onGesture)
 		self._cancelAnimation()
 		try:
@@ -534,6 +543,97 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except ValueError:
 			pass
 		super().terminate()
+
+	def _openInputGestures(self):
+		try:
+			wx.CallAfter(gui.mainFrame.onInputGesturesCommand, None)
+		except Exception:
+			log.exception("NaturalScrolling: could not open Input Gestures")
+
+	def _findSwallowedBindings(self):
+		settings = config.conf[ADDON_SECTION]
+		names = bindings.swallowedGestureNames(
+			follow=settings["follow"],
+			horizontal=settings["horizontal"],
+			pinchZoom=settings["pinchZoom"],
+		)
+		if not names:
+			return []
+		try:
+			mappings = inputCore.manager.getAllGestureMappings()
+		except Exception:
+			log.debugWarning("NaturalScrolling: could not read gesture mappings", exc_info=True)
+			return []
+		ownModule = __name__
+		bound = []
+		for category, commands in mappings.items():
+			for commandName, info in commands.items():
+				try:
+					if info.cls.__module__ == ownModule:
+						continue
+				except Exception:
+					pass
+				label = "%s (%s)" % (commandName, category)
+				for gesture in getattr(info, "gestures", ()):
+					bound.append((gesture, label))
+		return bindings.findConflicts(bound, names)
+
+	def _gestureDescription(self, identifier):
+		try:
+			source, action = inputCore.getDisplayTextForGestureIdentifier(identifier)
+			return "%s (%s)" % (action, source)
+		except Exception:
+			return identifier
+
+	def _checkSwallowedBindings(self):
+		if self._hook is None or config.conf[ADDON_SECTION]["hideInputGesturesWarning"]:
+			return
+		try:
+			conflicts = self._findSwallowedBindings()
+			if not conflicts:
+				return
+			# Translators: Startup warning when swallowed two-finger gestures are also bound in NVDA.
+			text = _(
+				"Natural 2-finger scrolling takes over two-finger flicks and taps while content "
+				"follows the fingers. Some quick scrolls can look like a flick. The gestures below "
+				"are also bound to NVDA commands, so those commands will not run from touch while "
+				"the add-on handles the gesture.\n\n"
+				"Suggested remapping in Input Gestures: move review mode next and previous to "
+				"three-finger flick up and down, and word navigation to three-finger flick left and "
+				"right. Check for conflicts with other add-ons such as Enhanced Touch Gestures.",
+			)
+			log.info(
+				"NaturalScrolling: swallowed gestures bound: %s"
+				% ", ".join(identifier for identifier, _commands in conflicts)
+			)
+			lines = [text, ""]
+			# Translators: Label before the list of conflicting touch gesture bindings.
+			lines.append(_("Touch gestures taken over by the add-on that are also bound in NVDA:"))
+			for identifier, commands in conflicts:
+				lines.append("%s: %s" % (self._gestureDescription(identifier), ", ".join(commands)))
+			lines.append("")
+			# Translators: Label before the suggested remapping.
+			lines.append(
+				_(
+					"Suggested remapping: review mode to three-finger flick up/down; "
+					"word navigation to three-finger flick left/right."
+				)
+			)
+			parent = gui.mainFrame if gui.mainFrame else None
+			dialog = wx.MessageDialog(
+				parent,
+				"\n".join(lines),
+				_("Natural 2-finger scrolling"),
+				wx.YES_NO | wx.ICON_INFORMATION,
+			)
+			# Translators: Button label to open NVDA's Input Gestures dialog.
+			dialog.SetYesNoLabels(_("&Open Input Gestures"), _("&Close"))
+			result = dialog.ShowModal()
+			dialog.Destroy()
+			if result == wx.ID_YES:
+				self._openInputGestures()
+		except Exception:
+			log.debugWarning("NaturalScrolling: could not check gesture bindings", exc_info=True)
 
 	def _onSessionLockStateChanged(self, isNowLocked):
 		"""Release touch while the session is locked and restore it afterwards.
@@ -549,6 +649,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				self._touchpad.cancel()
 			if self._wheel is not None:
 				self._wheel.cancel()
+			if self._touchScroll is not None:
+				self._touchScroll.cancel()
 			self._cancelAnimation()
 			if isNowLocked:
 				if touchHandler.handler is not None and config.conf["touch"]["enabled"]:
@@ -574,6 +676,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._touchpad.cancel()
 		if self._wheel is not None:
 			self._wheel.cancel()
+		if self._touchScroll is not None:
+			self._touchScroll.cancel()
 		self._cancelAnimation()
 		return True
 
@@ -623,6 +727,19 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				isVertical,
 				settings["followPixelsPerTick"],
 			)
+			return
+		if backend == "touch" and self._touchScroll is not None:
+			contacts = getattr(session, "touchContacts", None)
+			if contacts is None:
+				return
+			width, height = getattr(session, "screenSize", (1920, 1080))
+			if isVertical:
+				dx, dy = 0.0, delta * directionSign
+			else:
+				dx, dy = delta * directionSign, 0.0
+			contacts = touchscroll.moveContacts(contacts, dx, dy, width, height)
+			session.touchContacts = contacts
+			self._touchScroll.move(contacts)
 			return
 		if backend == "wheel" and self._wheel is not None:
 			units = wheel.wheelUnitsForPixels(
@@ -1260,6 +1377,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._touchpad.cancel()
 		if self._wheel is not None:
 			self._wheel.cancel()
+		if self._touchScroll is not None:
+			self._touchScroll.cancel()
 		self._scrollPoint = None
 		self._currentSession = None
 		self._resetUiaBackend()
@@ -1279,14 +1398,24 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._touchpad is not None
 			and self._touchpad.enabledFor(settings["touchpadBackend"])
 		)
+		processName = touchscroll.foregroundProcessName() if settings["touchScrollBackend"] else ""
+		useTouchScroll = (
+			not useTouchpad
+			and settings["touchScrollBackend"]
+			and "opencode" in processName
+			and self._touchScroll is not None
+		)
 		useWheelWorker = (
 			not useTouchpad
+			and not useTouchScroll
 			and self._wheel is not None
 			and self._wheel.enabledFor(settings["wheelWorker"])
 			and not settings["fullNotches"]
 		)
 		if useTouchpad:
 			backend = "touchpad"
+		elif useTouchScroll:
+			backend = "touch"
 		elif useWheelWorker:
 			backend = "wheel"
 		else:
@@ -1294,7 +1423,37 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		session.backend = backend
 		session.usedTouchpad = useTouchpad
 		self._currentSession = session
-		if backend != "legacy":
+		if backend == "touch":
+			diag["backend"] = "touch"
+			diag["source"] = "native-touch-injection"
+			try:
+				diag["window"] = winUser.getForegroundWindow()
+			except Exception:
+				pass
+			width, height = touchscroll.screenSize()
+			session.screenSize = (width, height)
+			contacts = touchscroll.contactsForPoint(int(x), int(y))
+			if self._touchScroll.down(contacts):
+				session.touchContacts = contacts
+			else:
+				log.info(
+					"NaturalScrolling: native touch scroll injection failed (%s)"
+					% self._touchScroll.lastError
+				)
+				if self._wheel is not None and self._wheel.enabledFor(settings["wheelWorker"]):
+					backend = "wheel"
+					session.backend = backend
+					diag["backend"] = "wheel"
+					diag["source"] = "sendinput-worker"
+					self._movePointer(int(x), int(y), diag=diag)
+					self._wheel.begin()
+				else:
+					backend = "legacy"
+					session.backend = backend
+					diag["backend"] = "wheel"
+					diag["source"] = "fallback-legacy"
+					core.callLater(0, self._prepareSessionFollow, session)
+		elif backend != "legacy":
 			diag["backend"] = backend
 			diag["source"] = "precision-touchpad" if backend == "touchpad" else "sendinput-worker"
 			try:
@@ -1386,6 +1545,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				self._logSessionDiag("lift-no-glide", session)
 				core.callLater(120, self._restorePointer)
 				return
+			if backend == "touch":
+				if self._touchScroll is not None:
+					self._touchScroll.up()
+				self._logSessionDiag("lift-no-glide", session)
+				return
 			self._logSessionDiag("lift-no-glide", session)
 			self._scheduleFinalIndicator(isVertical)
 			return
@@ -1412,6 +1576,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._touchpad.lift(glideHimetric, durationMs, isVertical)
 			self._logSessionDiag("lift-glide", session)
 			core.callLater(int(durationMs) + 120, self._restorePointer)
+			return
+		if backend == "touch":
+			if self._touchScroll is not None:
+				self._touchScroll.up()
+			self._logSessionDiag("lift-glide", session)
 			return
 		if backend == "wheel":
 			velocitySign = 1.0 if velocity >= 0 else -1.0

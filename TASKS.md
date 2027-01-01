@@ -197,6 +197,13 @@
   passes lift velocity 0 for gestures over 800 ms, so no synthetic flick or
   momentum starts. 52 tests pass.
 
+- 2027-01-01: Added native touch-drag scroll backend for OpenCode Desktop
+  (`touchscroll.py`, foreground process detection, two injected contacts moved
+  with finger deltas, released on lift) because OpenCode ignores wheel events
+  during active touch; other apps stay on the wheel worker. Re-added the
+  swallowed-gesture startup warning with conflict list and suggested
+  three-finger remapping plus Open Input Gestures button. 55 tests pass.
+
 ## Open
 
 - Test the synthetic precision touchpad backend in OpenCode Desktop and Brave
