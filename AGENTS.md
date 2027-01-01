@@ -49,8 +49,10 @@ Python's `markdown` module for the readme HTML.
   fails.
 - Flick velocity is estimated from our own recent midpoint samples in
   `momentum.recentVelocity`: last 120 ms window, median-filtered intervals,
-  zero when the finger was stationary before lift; threshold is
-  `momentum.FLICK_MIN_VELOCITY` = 120 px/s.
+  zero when the finger was stationary before lift. `momentum.isFlick` requires
+  `FLICK_MIN_VELOCITY` = 120 px/s and a maximum gesture duration of 800 ms
+  (`FLICK_MAX_DURATION_S`); longer gestures pass velocity 0 at lift and never
+  emit a synthetic flick or glide.
 - `follow.py` - pure per-gesture follow delta accumulator. The touch thread
   adds deltas under a lock; only the first delta schedules one main-thread
   drain, later deltas coalesce into the pending net amount per axis. Pending
