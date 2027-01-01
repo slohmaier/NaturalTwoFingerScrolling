@@ -132,7 +132,71 @@
   horizontal UIA scrolling and pointer behaviour only affecting the wheel
   fallback.
 
+- 2026-12-31: Added `wheel.py` worker-thread wheel backend (SendInput small
+  wheel steps ~100 Hz with fractional accumulator, pointer moved to touch point
+  and restored, momentum glide) and made it the default (`wheelWorker = True`).
+  Touchpad backend left behind `touchpadBackend = False` after it injected
+  frames without visible scrolling during real touch. 46 tests pass.
+
+- 2026-12-31: Touchpad backend fixes after no-scroll test: moves the pointer to
+  the touch point when a touchpad gesture starts and restores it after the
+  glide; worker no longer wakes on every follow delta, runs on a strict 100 Hz
+  deadline with 10 ms `dwTime` steps; first pending delta applied on contact
+  start. 43 tests pass.
+
+- 2026-12-31: Added Windows 11 synthetic precision touchpad backend
+  `touchpad.py` (CreateSyntheticPointerDevice2 PT_TOUCHPAD +
+  InjectSyntheticPointerInput on a 100 Hz worker thread), wired to a new
+  touchhook raw-move callback. Calibrated 375 himetric per wheel notch, follow
+  deltas scaled from `followPixelsPerTick`, momentum glide and direction signs.
+  Falls back to UIA/wheel on failure; `touchpadBackend` config flag default
+  true. Fixed `TapDetector.up` for unknown finger IDs. 43 tests pass.
+
+- 2026-12-31: Smoothed follow and glide scheduling: pending follow drains
+  reschedule with `callLater(0)` instead of a fixed 16 ms wait, glide steps
+  compute `max(0, INTERVAL_MS - elapsed)` per step, and the scroll tone reads
+  the cached UIA axis percent instead of querying
+  `CurrentVerticalScrollPercent` on the main thread. 39 tests pass.
+
+- 2026-12-31: Coalesced follow scroll deltas per gesture in `follow.py`:
+  touch thread accumulates pending vertical/horizontal wheel deltas under a
+  lock; only one main-thread drain is scheduled, with coalesced deltas sent
+  once per frame and lift flushing the remainder before glide. Per-gesture
+  `FollowSession` and diagnostics dict are captured through follow/lift/glide
+  callbacks so delayed callbacks no longer overwrite the next gesture's
+  diagnostics. Added `follow=received/coalesced/drains` and
+  `uiaMs=avg/max` diagnostics. 39 tests pass.
+
+- 2026-12-31: UIA percent-per-notch now uses the scrollable range (content
+  extent minus viewport extent) from `viewSize` and the viewport extent
+  instead of total content height, so a 120 px notch moves the same physical
+  distance on long and short containers. Raised `MAX_PERCENT_PER_NOTCH` from
+  10 to 100 percent for short pages. Added pure `scrollableRange` helper and
+  session diagnostics `pixelsY`/`pixelsX` (range, content, px/notch). 35 tests
+  pass.
+
+- 2026-12-23: Added per-session INFO diagnostics for scroll backend
+  troubleshooting: `NaturalScrolling: session ...` at lift and after the glide,
+  with backend, source (object-chain/cache/tree/no-scrollpattern), object at
+  point, foreground window and container rect, available axes,
+  percent-per-notch, UIA percent start/current/target per axis, ok/clamp/
+  boundary counts, UIA calls/failures/no-axis, wheel calls/errors, pointer
+  moved and nudge state. UIA `SetScrollPercent` failure now logs at INFO once
+  per session. 32 tests pass.
+
 ## Open
+
+- Test the synthetic precision touchpad backend in OpenCode Desktop and Brave
+  on the Yoga: smoothness, direction, speed, contact range clamping on long
+  drags, glide, Mouse Echo interaction and fallback when unavailable.
+
+- Test the coalesced follow queue in OpenCode Desktop and Brave on the Yoga:
+  check lift-to-glide delay and `follow=`/`uiaMs=` diagnostics; decide whether
+  an adaptive throttle is needed if a single `SetScrollPercent` call is slow.
+
+- Reproduce the reported scroll stop after pinch and flicks in OpenCode
+  Desktop with the new session diagnostics; inspect backend, UIA failures and
+  pointer nudge state, then fix the cause.
 
 - Test the scroll position tone on the Yoga in Brave, File Explorer and
   Settings; tune base frequency, tone length and amplitude if needed.

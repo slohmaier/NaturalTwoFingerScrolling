@@ -96,12 +96,38 @@ def test_axis_lock_picks_the_dominant_direction():
 	assert momentum.lockAxis(5, 40) == momentum.AXIS_Y
 
 
-def test_percent_per_notch_uses_view_size_and_extent():
+def test_scrollable_range_from_view_size_and_extent():
+	assert abs(momentum.scrollableRange(50.0, 500.0) - 500.0) < 1e-9
+	assert momentum.scrollableRange(0, 500.0) is None
+	assert momentum.scrollableRange(100, 500.0) is None
+	assert momentum.scrollableRange(50.0, 0) is None
+
+
+def test_percent_per_notch_uses_scrollable_range():
+	rangePixels = momentum.scrollableRange(5.0, 777.0)
 	value = momentum.percentPerNotch(5.0, 777.0)
-	assert abs(value - (120.0 / 777.0 * 5.0)) < 1e-9
+	assert abs(rangePixels - 14763.0) < 1e-9
+	assert abs(value - (120.0 / rangePixels * 100.0)) < 1e-9
 	assert momentum.percentPerNotch(0, 777.0) == momentum.DEFAULT_PERCENT_PER_NOTCH
+	assert momentum.percentPerNotch(100, 777.0) == momentum.DEFAULT_PERCENT_PER_NOTCH
 	assert momentum.percentPerNotch(5.0, 0) == momentum.DEFAULT_PERCENT_PER_NOTCH
 	assert momentum.percentPerNotch(5.0, 1) == momentum.MAX_PERCENT_PER_NOTCH
+
+
+def test_percent_per_notch_moves_same_pixels_for_different_containers():
+	for viewSize, extent in ((10.0, 900.0), (25.0, 500.0), (80.0, 932.0)):
+		rangePixels = momentum.scrollableRange(viewSize, extent)
+		notch = momentum.percentPerNotch(viewSize, extent)
+		pixels = rangePixels * notch / 100.0
+		assert abs(pixels - 120.0) < 1e-6
+
+
+def test_percent_per_notch_allows_more_than_ten_percent_on_short_pages():
+	rangePixels = momentum.scrollableRange(80.0, 932.0)
+	notch = momentum.percentPerNotch(80.0, 932.0)
+	assert abs(rangePixels - 233.0) < 1e-9
+	assert abs(notch - (120.0 / 233.0 * 100.0)) < 1e-9
+	assert notch > 10.0
 
 
 def test_scroll_percent_target_directions_and_clamping():

@@ -109,6 +109,7 @@ class TouchHook:
 		onLift,
 		onScrollDelta,
 		onTaps,
+		onMove=None,
 	):
 		self._isEnabled = isEnabled
 		self._getPixelsPerTick = getPixelsPerTick
@@ -119,6 +120,7 @@ class TouchHook:
 		self._onLift = onLift
 		self._onScrollDelta = onScrollDelta
 		self._onTaps = onTaps
+		self._onMove = onMove
 		self._originalUpdate = None
 		self._originalExecuteGesture = None
 		self._installed = False
@@ -506,6 +508,7 @@ class TouchHook:
 			session["lastX"] = averageX
 		if not delta:
 			return
+		self._notifyMove(delta, isVertical)
 		units = momentum.unitsForMovement(
 			delta,
 			session["pixelsPerTick"],
@@ -538,6 +541,14 @@ class TouchHook:
 			self._onStart(x, y)
 		except Exception:
 			log.exception("NaturalScrolling: start callback failed")
+
+	def _notifyMove(self, delta, isVertical):
+		if self._onMove is None:
+			return
+		try:
+			self._onMove(delta, isVertical)
+		except Exception:
+			log.exception("NaturalScrolling: move callback failed")
 
 	def _emitScroll(self, wheelDelta, isVertical):
 		if self._onScrollDelta is not None:

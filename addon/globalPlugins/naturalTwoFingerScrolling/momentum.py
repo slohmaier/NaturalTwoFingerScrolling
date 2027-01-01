@@ -31,7 +31,7 @@ DEFAULT_PERCENT_PER_NOTCH = 0.8
 
 #: Bounds for the derived percent per notch.
 MIN_PERCENT_PER_NOTCH = 0.05
-MAX_PERCENT_PER_NOTCH = 10.0
+MAX_PERCENT_PER_NOTCH = 100.0
 
 #: Finger movement in pixels after which the dominant axis of a gesture wins.
 AXIS_LOCK_THRESHOLD_PX = 12.0
@@ -107,22 +107,40 @@ def durationForTicks(totalTicks):
 	return max(DURATION_BASE_MS, min(DURATION_MAX_MS, duration))
 
 
-def percentPerNotch(viewSizePercent, extentPixels, wheelPixels=WHEEL_SCROLL_PIXELS):
-	"""Return how many scroll percent one wheel notch covers.
+def scrollableRange(viewSizePercent, extentPixels):
+	"""Return the scrollable range in pixels from the viewport extent and view size.
 
-	UIA exposes the viewport size as a percentage of the scrollable content.
-	Multiplying by the wheel step in content pixels and dividing by the
-	scrollable element extent converts that step into percent for a given axis.
+	UIA reports the viewport size as a percentage of the total content height.
+	The scrollable range is the total content height minus the viewport height,
+	which is what UIA's 0 to 100 percent scroll position spans.
 	"""
 	try:
 		viewSize = float(viewSizePercent)
 		extent = float(extentPixels)
+	except (TypeError, ValueError):
+		return None
+	if viewSize <= 0 or viewSize >= 100 or extent <= 0:
+		return None
+	content = extent * 100.0 / viewSize
+	return max(0.0, content - extent)
+
+
+def percentPerNotch(viewSizePercent, extentPixels, wheelPixels=WHEEL_SCROLL_PIXELS):
+	"""Return how many scroll percent one wheel notch covers.
+
+	UIA exposes the viewport size as a percentage of the scrollable content,
+	and the scroll percent spans 0 to 100 across the scrollable range (content
+	height minus viewport height). The wheel step is converted to pixels of that
+	range so that a notch moves the same physical distance on every container.
+	"""
+	try:
 		pixels = float(wheelPixels)
 	except (TypeError, ValueError):
 		return DEFAULT_PERCENT_PER_NOTCH
-	if viewSize <= 0 or extent <= 0 or pixels <= 0:
+	rangePixels = scrollableRange(viewSizePercent, extentPixels)
+	if rangePixels is None or rangePixels <= 0 or pixels <= 0:
 		return DEFAULT_PERCENT_PER_NOTCH
-	value = pixels / extent * viewSize
+	value = pixels / rangePixels * 100.0
 	return max(MIN_PERCENT_PER_NOTCH, min(MAX_PERCENT_PER_NOTCH, value))
 
 

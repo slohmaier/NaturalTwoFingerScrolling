@@ -30,9 +30,12 @@ from scriptHandler import script
 from utils import security
 from utils.security import objectBelowLockScreenAndWindowsIsLocked
 
+from . import follow
 from . import indicator
 from . import momentum
 from . import touchhook
+from . import touchpad
+from . import wheel
 
 ADDON_SECTION = "naturalTwoFingerScrolling"
 
@@ -49,6 +52,8 @@ CONFIG_SPEC = {
 	"horizontalInvert": "boolean(default=False)",
 	"scrollIndicator": "boolean(default=True)",
 	"pinchZoom": "boolean(default=True)",
+	"touchpadBackend": "boolean(default=False)",
+	"wheelWorker": "boolean(default=True)",
 	"hideInputGesturesWarning": "boolean(default=False)",
 	# Retained for profiles created by 0.4.0 and 0.5.0; no longer used.
 	"shownFirstRunNotice": "boolean(default=False)",
@@ -479,6 +484,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._indicatorToken = 0
 		self._twoFingerStartTime = 0.0
 		self._twoFingerOrigin = (0.0, 0.0)
+		self._sessionDiag = None
+		self._currentSession = None
+		self._glideSession = None
+		self._touchpad = touchpad.TouchpadInjector()
+		if self._touchpad.available:
+			log.info("NaturalScrolling: precision touchpad backend available")
+		self._wheel = wheel.WheelInjector()
+		if self._wheel.available:
+			log.info("NaturalScrolling: wheel worker backend available")
 		self._hook = touchhook.TouchHook(
 			isEnabled=lambda: config.conf[ADDON_SECTION]["follow"],
 			getPixelsPerTick=lambda: config.conf[ADDON_SECTION]["followPixelsPerTick"],
@@ -489,6 +503,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			onLift=self._onTouchLift,
 			onScrollDelta=self._onFollowScroll,
 			onTaps=self._onTaps,
+			onMove=self._onFollowMove,
 		)
 		if self._hook.install():
 			for gesture in _FALLBACK_SCROLL_GESTURES:
@@ -505,6 +520,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if self._hook is not None:
 			self._hook.terminate()
 			self._hook = None
+		if self._touchpad is not None:
+			self._touchpad.terminate()
+			self._touchpad = None
+		if self._wheel is not None:
+			self._wheel.terminate()
+			self._wheel = None
 		inputCore.decide_executeGesture.unregister(self._onGesture)
 		self._cancelAnimation()
 		try:
@@ -523,6 +544,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		try:
 			if self._hook is not None:
 				self._hook.cancelInjection()
+			if self._touchpad is not None:
+				self._touchpad.cancel()
+			if self._wheel is not None:
+				self._wheel.cancel()
 			self._cancelAnimation()
 			if isNowLocked:
 				if touchHandler.handler is not None and config.conf["touch"]["enabled"]:
@@ -544,6 +569,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			action = gesture.tracker.action
 			if action not in (touchHandler.TouchAction.TAP, touchHandler.TouchAction.TAP_AND_HOLD):
 				return True
+		if self._touchpad is not None:
+			self._touchpad.cancel()
+		if self._wheel is not None:
+			self._wheel.cancel()
 		self._cancelAnimation()
 		return True
 
@@ -561,7 +590,46 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	def _onFollowScroll(self, wheelDelta, isVertical):
 		# Called from the touch thread for each scroll delta while following.
-		core.callLater(0, self._dispatchFollowScroll, wheelDelta, isVertical)
+		session = self._currentSession
+		if session is None or getattr(session, "backend", "legacy") != "legacy":
+			return
+		if session.add(wheelDelta, isVertical):
+			core.callLater(0, self._drainFollow, session)
+
+	def _gestureDirectionSign(self, isVertical):
+		settings = config.conf[ADDON_SECTION]
+		if isVertical:
+			return -1.0 if settings["direction"] != "natural" else 1.0
+		if not settings["horizontal"]:
+			return 0.0
+		return -1.0 if settings["horizontalInvert"] else 1.0
+
+	def _onFollowMove(self, delta, isVertical):
+		# Called from the touch thread for each raw finger movement while scrolling.
+		session = self._currentSession
+		if session is None:
+			return
+		backend = getattr(session, "backend", "legacy")
+		if backend == "legacy":
+			return
+		directionSign = self._gestureDirectionSign(isVertical)
+		if not directionSign:
+			return
+		settings = config.conf[ADDON_SECTION]
+		if backend == "touchpad":
+			self._touchpad.followPixels(
+				delta * directionSign,
+				isVertical,
+				settings["followPixelsPerTick"],
+			)
+			return
+		if backend == "wheel" and self._wheel is not None:
+			units = momentum.unitsForMovement(
+				delta,
+				settings["followPixelsPerTick"],
+				isVertical=isVertical,
+			)
+			self._wheel.followUnits(units * directionSign, isVertical)
 
 	def _resetUiaBackend(self):
 		self._uiaPattern = None
@@ -596,6 +664,27 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._uiaAxes["vertical"] = vertical
 		if horizontal is not None:
 			self._uiaAxes["horizontal"] = horizontal
+		diag = self._sessionDiag
+		if diag is not None:
+			diag["backend"] = "uia"
+			diag["vertical"] = vertical is not None
+			diag["horizontal"] = horizontal is not None
+			if vertical is not None:
+				diag["notchY"] = vertical["percentPerNotch"]
+				diag["startY"] = vertical["percent"]
+				rangePixels = momentum.scrollableRange(vertical["viewSize"], height)
+				if rangePixels is not None:
+					diag["rangeY"] = rangePixels
+					diag["contentY"] = height + rangePixels
+					diag["pxPerNotchY"] = rangePixels * vertical["percentPerNotch"] / 100.0
+			if horizontal is not None:
+				diag["notchX"] = horizontal["percentPerNotch"]
+				diag["startX"] = horizontal["percent"]
+				rangePixels = momentum.scrollableRange(horizontal["viewSize"], width)
+				if rangePixels is not None:
+					diag["rangeX"] = rangePixels
+					diag["contentX"] = width + rangePixels
+					diag["pxPerNotchX"] = rangePixels * horizontal["percentPerNotch"] / 100.0
 		if not self._uiaBackendLogged:
 			self._uiaBackendLogged = True
 			log.info("NaturalScrolling: UIA scroll backend active pointer=(%d,%d)" % (x, y))
@@ -633,7 +722,16 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			vertical = _scrollAxisInfo(pattern, True)
 			horizontal = _scrollAxisInfo(pattern, False)
 			if vertical is not None or horizontal is not None:
-				return pattern, vertical, horizontal, cached["width"], cached["height"]
+				return (
+					pattern,
+					vertical,
+					horizontal,
+					cached["width"],
+					cached["height"],
+					"cache",
+					windowHandle,
+					rect,
+				)
 			self._scrollContainerCache.pop(windowHandle, None)
 		if not windowHandle:
 			return None
@@ -659,7 +757,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			"width": width,
 			"height": height,
 		}
-		return scrollPattern, vertical, horizontal, width, height
+		return scrollPattern, vertical, horizontal, width, height, "tree", windowHandle, rect
 
 	def _prepareScrollBackend(self, x, y):
 		self._uiaPattern = None
@@ -670,11 +768,21 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		vertical = None
 		horizontal = None
 		width = height = 0.0
+		source = ""
+		windowHandle = 0
+		rect = None
+		try:
+			windowHandle = winUser.getForegroundWindow()
+		except Exception:
+			windowHandle = 0
 		try:
 			obj = api.getDesktopObject().objectFromPoint(int(x), int(y))
 		except Exception:
 			log.debugWarning("NaturalScrolling: could not get the object at the touch point", exc_info=True)
 			obj = None
+		diag = self._sessionDiag
+		if diag is not None:
+			diag["objectAtPoint"] = obj is not None
 		while obj is not None:
 			try:
 				element = getattr(obj, "UIAElement", None)
@@ -688,6 +796,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 							vertical = candidateVertical
 							horizontal = candidateHorizontal
 							width, height = self._objectExtent(obj)
+							source = "object-chain"
+							rect = _elementRect(element)
 							break
 				obj = obj.parent
 			except Exception:
@@ -697,17 +807,36 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if scrollPattern is None or (vertical is None and horizontal is None):
 			backend = self._scrollBackendFromCacheOrTree(x, y)
 			if backend is not None:
-				scrollPattern, vertical, horizontal, width, height = backend
+				scrollPattern, vertical, horizontal, width, height, source, windowHandle, rect = backend
+		if diag is not None:
+			diag["source"] = source or "no-scrollpattern"
+			diag["window"] = windowHandle
+			diag["rect"] = rect
+			if scrollPattern is None or (vertical is None and horizontal is None):
+				diag["backend"] = "wheel"
 		if scrollPattern is None or (vertical is None and horizontal is None):
 			return
 		self._applyScrollBackend(scrollPattern, vertical, horizontal, width, height, x, y)
 
+	def _recordUiaTiming(self, diag, elapsedMs):
+		if diag is None:
+			return
+		diag["uiaTimed"] = diag.get("uiaTimed", 0) + 1
+		diag["uiaMsTotal"] = diag.get("uiaMsTotal", 0.0) + elapsedMs
+		diag["uiaMsMax"] = max(diag.get("uiaMsMax", 0.0), elapsedMs)
+
 	def _uiaScrollBy(self, wheelDelta, isVertical):
+		diag = self._sessionDiag
 		if not wheelDelta or self._uiaPattern is None:
 			return False
-		axis = self._uiaAxes.get("vertical" if isVertical else "horizontal")
+		axisName = "vertical" if isVertical else "horizontal"
+		axis = self._uiaAxes.get(axisName)
 		if axis is None:
+			if diag is not None:
+				diag["uiaNoAxis"] = diag.get("uiaNoAxis", 0) + 1
 			return False
+		if diag is not None:
+			diag["uiaCalls"] = diag.get("uiaCalls", 0) + 1
 		notch = axis.get("percentPerNotch") or momentum.DEFAULT_PERCENT_PER_NOTCH
 		try:
 			delta = float(wheelDelta) / momentum.WHEEL_DELTA_UNITS * notch
@@ -720,20 +849,45 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			axis["pending"] = pending
 			return True
 		current = axis["percent"]
-		target = max(0.0, min(100.0, current + pending))
+		rawTarget = current + pending
+		target = max(0.0, min(100.0, rawTarget))
+		if diag is not None:
+			key = "Y" if isVertical else "X"
+			diag["current" + key] = current
+			diag["target" + key] = target
+			if abs(rawTarget - target) > 1e-9:
+				diag["clamp" + key] = diag.get("clamp" + key, 0) + 1
 		if abs(target - current) < 1e-4:
+			if diag is not None:
+				key = "Y" if isVertical else "X"
+				diag["boundary" + key] = diag.get("boundary" + key, 0) + 1
 			axis["pending"] = 0.0
 			return True
+		started = time.perf_counter()
 		try:
 			if isVertical:
 				self._uiaPattern.SetScrollPercent(-1.0, target)
 			else:
 				self._uiaPattern.SetScrollPercent(target, -1.0)
-		except Exception:
+		except Exception as error:
+			self._recordUiaTiming(diag, (time.perf_counter() - started) * 1000.0)
 			log.debug("NaturalScrolling: UIA scroll failed, falling back to wheel", exc_info=True)
+			if diag is not None:
+				diag["uiaFailed"] = diag.get("uiaFailed", 0) + 1
+				diag["uiaError"] = "%s: %s" % (type(error).__name__, error)
+				if not diag.get("uiaErrorLogged"):
+					diag["uiaErrorLogged"] = True
+					log.info(
+						"NaturalScrolling: UIA SetScrollPercent failed (%s); falling back to wheel"
+						% diag["uiaError"],
+					)
 			self._uiaPattern = None
 			self._uiaAxes = {}
 			return False
+		self._recordUiaTiming(diag, (time.perf_counter() - started) * 1000.0)
+		if diag is not None:
+			key = "Y" if isVertical else "X"
+			diag["ok" + key] = diag.get("ok" + key, 0) + 1
 		axis["percent"] = target
 		axis["pending"] = 0.0
 		return True
@@ -744,50 +898,60 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return True
 		if self._uiaScrollBy(wheelDelta, isVertical):
 			return True
+		diag = self._sessionDiag
+		if diag is not None:
+			diag["wheelCalls"] = diag.get("wheelCalls", 0) + 1
 		try:
 			mouseHandler.scrollMouseWheel(wheelDelta, isVertical=isVertical)
 			return True
 		except Exception:
+			if diag is not None:
+				diag["wheelErrors"] = diag.get("wheelErrors", 0) + 1
 			log.exception("NaturalScrolling: could not send a wheel event")
 			return False
 
-	def _ensurePointerForWheel(self):
+	def _ensurePointerForWheel(self, point=None):
 		if self._uiaPattern is not None or self._pointerMovedForSession:
 			return
-		if self._scrollPoint is None:
+		if point is None:
+			point = self._scrollPoint
+		if point is None:
 			return
-		self._movePointer(self._scrollPoint[0], self._scrollPoint[1])
+		self._movePointer(point[0], point[1])
 		self._pointerMovedForSession = True
 
 	def _prepareFollowScroll(self, x, y):
 		if not self._uiaPrepared:
 			self._resetUiaBackend()
 			self._prepareScrollBackend(x, y)
-		self._ensurePointerForWheel()
+		self._ensurePointerForWheel((x, y))
 
-	def _dispatchFollowScroll(self, wheelDelta, isVertical):
-		if self._scrollPoint is None:
-			return
-		self._prepareFollowScroll(self._scrollPoint[0], self._scrollPoint[1])
-		self._performScroll(wheelDelta, isVertical)
-		if config.conf[ADDON_SECTION]["scrollIndicator"]:
-			self._indicatorTick(isVertical)
+	def _prepareSessionFollow(self, session):
+		self._sessionDiag = session.diag
+		self._prepareFollowScroll(session.x, session.y)
+
+	def _processFollowItems(self, session, items):
+		for wheelDelta, isVertical in items:
+			self._prepareFollowScroll(session.x, session.y)
+			self._performScroll(wheelDelta, isVertical)
+			if config.conf[ADDON_SECTION]["scrollIndicator"]:
+				self._indicatorTick(isVertical)
+
+	def _drainFollow(self, session):
+		self._sessionDiag = session.diag
+		items = session.take()
+		if items:
+			self._processFollowItems(session, items)
+		if session.shouldReschedule():
+			core.callLater(0, self._drainFollow, session)
 
 	def _scrollPercentAt(self, isVertical):
-		pattern = self._uiaPattern
-		if pattern is not None:
+		if self._uiaPattern is not None:
 			axis = self._uiaAxes.get("vertical" if isVertical else "horizontal")
 			if axis is not None:
-				try:
-					percent = (
-						pattern.CurrentVerticalScrollPercent
-						if isVertical
-						else pattern.CurrentHorizontalScrollPercent
-					)
-					if percent is not None and 0 <= percent <= 100:
-						return float(percent)
-				except Exception:
-					return axis.get("percent")
+				percent = axis.get("percent")
+				if percent is not None and 0 <= percent <= 100:
+					return float(percent)
 		point = self._scrollPoint
 		if point is None:
 			return None
@@ -873,22 +1037,30 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			log.debugWarning("Could not restore the mouse pointer", exc_info=True)
 
-	def _movePointer(self, x, y):
+	def _movePointer(self, x, y, diag=None):
 		settings = config.conf[ADDON_SECTION]
 		if settings["pointer"] == "off":
-			return
+			return False
 		try:
 			oldPosition = winUser.getCursorPos()
 			winUser.setCursorPos(x, y)
 		except Exception:
 			log.debugWarning("Could not move the mouse pointer", exc_info=True)
-			return
+			return False
 		if settings["pointer"] == "restore" and self._restorePosition is None:
 			self._restorePosition = oldPosition
+		if diag is None:
+			diag = self._sessionDiag
+		if diag is not None:
+			diag["pointerMoved"] = True
+		return True
 
 	def _nudgePointer(self):
+		diag = self._sessionDiag
 		if config.conf[ADDON_SECTION]["pointer"] == "off":
-			return
+			if diag is not None:
+				diag["nudge"] = "off"
+			return False
 		try:
 			x, y = winUser.getCursorPos()
 			winUser.setCursorPos(x + 1, y)
@@ -897,6 +1069,184 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			time.sleep(0.02)
 		except Exception:
 			log.debugWarning("Could not nudge the mouse pointer", exc_info=True)
+			if diag is not None:
+				diag["nudge"] = "error"
+			return False
+		if diag is not None:
+			diag["nudge"] = "ok"
+		return True
+
+	def _resetSessionDiag(self, x, y):
+		return {
+			"x": int(x),
+			"y": int(y),
+			"backend": "wheel",
+			"source": "",
+			"window": 0,
+			"rect": None,
+			"objectAtPoint": None,
+			"vertical": False,
+			"horizontal": False,
+			"notchY": None,
+			"notchX": None,
+			"rangeY": None,
+			"rangeX": None,
+			"contentY": None,
+			"contentX": None,
+			"pxPerNotchY": None,
+			"pxPerNotchX": None,
+			"startY": None,
+			"startX": None,
+			"currentY": None,
+			"targetY": None,
+			"currentX": None,
+			"targetX": None,
+			"okY": 0,
+			"okX": 0,
+			"clampY": 0,
+			"clampX": 0,
+			"boundaryY": 0,
+			"boundaryX": 0,
+			"uiaCalls": 0,
+			"uiaFailed": 0,
+			"uiaNoAxis": 0,
+			"wheelCalls": 0,
+			"wheelErrors": 0,
+			"uiaTimed": 0,
+			"uiaMsTotal": 0.0,
+			"uiaMsMax": 0.0,
+			"pointerMoved": False,
+			"nudge": "",
+		}
+
+	def _logSessionDiag(self, phase, session=None):
+		if session is not None:
+			diag = session.diag
+			received, coalesced, drains = session.stats()
+			if diag is not None:
+				diag["followReceived"] = received
+				diag["followCoalesced"] = coalesced
+				diag["followDrains"] = drains
+		else:
+			diag = self._sessionDiag
+		if diag is None:
+			return
+		rect = diag.get("rect")
+		if rect:
+			rectText = "%d,%d %dx%d" % (
+				int(rect[0]),
+				int(rect[1]),
+				int(rect[2]),
+				int(rect[3]),
+			)
+		else:
+			rectText = "none"
+
+		def opt(value, pattern):
+			return pattern % value if value is not None else "?"
+
+		parts = [
+			"NaturalScrolling: session %s pointer=(%d,%d) backend=%s source=%s object=%s"
+			% (
+				phase,
+				diag["x"],
+				diag["y"],
+				diag.get("backend", "wheel"),
+				diag.get("source") or "none",
+				diag.get("objectAtPoint"),
+			),
+			"window=%s rect=%s axes=V:%s H:%s notch=V:%s H:%s"
+			% (
+				diag.get("window"),
+				rectText,
+				diag.get("vertical"),
+				diag.get("horizontal"),
+				opt(diag.get("notchY"), "%.2f"),
+				opt(diag.get("notchX"), "%.2f"),
+			),
+			"pixelsY=range:%s content:%s px/notch:%s pixelsX=range:%s content:%s px/notch:%s"
+			% (
+				opt(diag.get("rangeY"), "%.0f"),
+				opt(diag.get("contentY"), "%.0f"),
+				opt(diag.get("pxPerNotchY"), "%.0f"),
+				opt(diag.get("rangeX"), "%.0f"),
+				opt(diag.get("contentX"), "%.0f"),
+				opt(diag.get("pxPerNotchX"), "%.0f"),
+			),
+			"percentY=%s->%s/%s okY=%d clampY=%d boundaryY=%d"
+			% (
+				opt(diag.get("startY"), "%.2f"),
+				opt(diag.get("currentY"), "%.2f"),
+				opt(diag.get("targetY"), "%.2f"),
+				diag.get("okY", 0),
+				diag.get("clampY", 0),
+				diag.get("boundaryY", 0),
+			),
+			"percentX=%s->%s/%s okX=%d clampX=%d boundaryX=%d"
+			% (
+				opt(diag.get("startX"), "%.2f"),
+				opt(diag.get("currentX"), "%.2f"),
+				opt(diag.get("targetX"), "%.2f"),
+				diag.get("okX", 0),
+				diag.get("clampX", 0),
+				diag.get("boundaryX", 0),
+			),
+			"uiaCalls=%d uiaFailed=%d uiaNoAxis=%d wheelCalls=%d wheelErrors=%d"
+			% (
+				diag.get("uiaCalls", 0),
+				diag.get("uiaFailed", 0),
+				diag.get("uiaNoAxis", 0),
+				diag.get("wheelCalls", 0),
+				diag.get("wheelErrors", 0),
+			),
+			"follow=received:%d coalesced:%d drains:%d"
+			% (
+				diag.get("followReceived", 0),
+				diag.get("followCoalesced", 0),
+				diag.get("followDrains", 0),
+			),
+			"uiaMs=avg:%.1f max:%.1f"
+			% (
+				(
+					diag.get("uiaMsTotal", 0.0) / diag.get("uiaTimed", 1)
+					if diag.get("uiaTimed")
+					else 0.0
+				),
+				diag.get("uiaMsMax", 0.0),
+			),
+			"pointerMoved=%s nudge=%s"
+			% (
+				diag.get("pointerMoved"),
+				diag.get("nudge") or "none",
+			),
+		]
+		if diag.get("backend") == "touchpad" and self._touchpad is not None:
+			stats = self._touchpad.stats()
+			parts.append(
+				"touchpad=frames:%d errors:%d clamped:%d glides:%d error:%s"
+				% (
+					stats.get("frames", 0),
+					stats.get("errors", 0),
+					stats.get("clamped", 0),
+					stats.get("glides", 0),
+					stats.get("error") or "none",
+				)
+			)
+		if diag.get("backend") == "wheel" and self._wheel is not None:
+			stats = self._wheel.stats()
+			parts.append(
+				"wheel=frames:%d errors:%d glides:%d units:%d error:%s"
+				% (
+					stats.get("frames", 0),
+					stats.get("errors", 0),
+					stats.get("glides", 0),
+					stats.get("units", 0),
+					stats.get("error") or "none",
+				)
+			)
+		if diag.get("uiaError"):
+			parts.append("uiaError=%s" % diag["uiaError"])
+		log.info(" ".join(parts))
 
 	def _onTouchDown(self, x, y):
 		# Called from the touch thread when two fingers touch the screen.
@@ -905,7 +1255,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._twoFingerStartTime = time.time()
 		self._twoFingerOrigin = (x, y)
 		self._cancelAnimation()
+		if self._touchpad is not None:
+			self._touchpad.cancel()
+		if self._wheel is not None:
+			self._wheel.cancel()
 		self._scrollPoint = None
+		self._currentSession = None
 		self._resetUiaBackend()
 		self._pointerMovedForSession = False
 		self._indicatorLastPlayed = 0.0
@@ -916,7 +1271,42 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		# Called from the touch thread when the gesture locks to scroll or pinch.
 		self._cancelAnimation()
 		self._resetIndicator(x, y)
-		core.callLater(0, self._prepareFollowScroll, int(x), int(y))
+		diag = self._resetSessionDiag(x, y)
+		session = follow.FollowSession(diag, int(x), int(y))
+		settings = config.conf[ADDON_SECTION]
+		useTouchpad = (
+			self._touchpad is not None
+			and self._touchpad.enabledFor(settings["touchpadBackend"])
+		)
+		useWheelWorker = (
+			not useTouchpad
+			and self._wheel is not None
+			and self._wheel.enabledFor(settings["wheelWorker"])
+			and not settings["fullNotches"]
+		)
+		if useTouchpad:
+			backend = "touchpad"
+		elif useWheelWorker:
+			backend = "wheel"
+		else:
+			backend = "legacy"
+		session.backend = backend
+		session.usedTouchpad = useTouchpad
+		self._currentSession = session
+		if backend != "legacy":
+			diag["backend"] = backend
+			diag["source"] = "precision-touchpad" if backend == "touchpad" else "sendinput-worker"
+			try:
+				diag["window"] = winUser.getForegroundWindow()
+			except Exception:
+				pass
+			self._movePointer(int(x), int(y), diag=diag)
+			if backend == "touchpad":
+				self._touchpad.begin()
+			else:
+				self._wheel.begin()
+		else:
+			core.callLater(0, self._prepareSessionFollow, session)
 		log.info(
 			"NaturalScrolling: follow start pointer=(%d,%d) px/tick=%d"
 			% (x, y, config.conf[ADDON_SECTION]["followPixelsPerTick"]),
@@ -966,16 +1356,36 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	def _onTouchLift(self, axis, velocity):
 		# Called from the touch thread when the two fingers leave the screen.
-		core.callLater(0, self._startGlideFromLift, axis, velocity)
+		session = self._currentSession
+		self._currentSession = None
+		core.callLater(0, self._startGlideFromLift, axis, velocity, session)
 
-	def _startGlideFromLift(self, axis, velocity):
+	def _startGlideFromLift(self, axis, velocity, session=None):
+		if session is None:
+			self._sessionDiag = None
+		else:
+			self._sessionDiag = session.diag
+			self._processFollowItems(session, session.take())
 		isVertical = axis != momentum.AXIS_X
 		if not isVertical and not self._horizontalSign():
+			self._logSessionDiag("lift-horizontal-off", session)
 			self._scheduleFinalIndicator(isVertical)
 			return
+		backend = getattr(session, "backend", "legacy") if session is not None else "legacy"
 		# A tap or a very slow release should not produce momentum.
 		if abs(velocity) < 80:
 			log.debug("NaturalScrolling: lift too slow for a glide (%.0f px/s)" % abs(velocity))
+			if backend == "touchpad":
+				self._touchpad.lift()
+				self._logSessionDiag("lift-no-glide", session)
+				core.callLater(120, self._restorePointer)
+				return
+			if backend == "wheel":
+				self._wheel.lift()
+				self._logSessionDiag("lift-no-glide", session)
+				core.callLater(120, self._restorePointer)
+				return
+			self._logSessionDiag("lift-no-glide", session)
 			self._scheduleFinalIndicator(isVertical)
 			return
 		settings = config.conf[ADDON_SECTION]
@@ -993,11 +1403,30 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			% (name, abs(velocity), totalTicks, sign),
 		)
 		self._emitSyntheticFlick(axis, velocity)
-		if self._scrollPoint is not None:
+		directionSign = self._gestureDirectionSign(isVertical)
+		durationMs = momentum.durationForTicks(totalTicks)
+		if backend == "touchpad":
+			velocitySign = 1.0 if velocity >= 0 else -1.0
+			glideHimetric = totalTicks * touchpad.HIMETRIC_PER_NOTCH * directionSign * velocitySign
+			self._touchpad.lift(glideHimetric, durationMs, isVertical)
+			self._logSessionDiag("lift-glide", session)
+			core.callLater(int(durationMs) + 120, self._restorePointer)
+			return
+		if backend == "wheel":
+			velocitySign = 1.0 if velocity >= 0 else -1.0
+			glideUnits = totalTicks * wheel.WHEEL_DELTA_UNITS * directionSign * velocitySign
+			self._wheel.lift(glideUnits, durationMs, isVertical)
+			self._logSessionDiag("lift-glide", session)
+			core.callLater(int(durationMs) + 120, self._restorePointer)
+			return
+		if session is not None:
+			self._prepareFollowScroll(session.x, session.y)
+		elif self._scrollPoint is not None:
 			self._prepareFollowScroll(self._scrollPoint[0], self._scrollPoint[1])
 		if self._uiaPattern is None:
 			self._nudgePointer()
-		self._startGlide(totalTicks, sign, isVertical)
+		self._startGlide(totalTicks, sign, isVertical, session=session)
+		self._logSessionDiag("lift-glide", session)
 
 	def _emitSyntheticFlick(self, axis, velocity):
 		try:
@@ -1036,8 +1465,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			log.exception("NaturalScrolling: could not emit synthetic flick")
 
-	def _startGlide(self, totalTicks, sign, isVertical=True):
+	def _startGlide(self, totalTicks, sign, isVertical=True, session=None):
 		self._cancelAnimation()
+		self._glideSession = session
 		self._fullNotches = config.conf[ADDON_SECTION]["fullNotches"]
 		self._sign = sign
 		self._isVertical = isVertical
@@ -1065,6 +1495,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		sign = -1 if forward else 1
 		self._logGesture(gesture, "vertical", velocityY, totalTicks)
 		self._resetIndicator(gesture.x, gesture.y)
+		self._sessionDiag = None
 		self._resetUiaBackend()
 		self._prepareFollowScroll(gesture.x, gesture.y)
 		self._startGlide(totalTicks, sign, isVertical=True)
@@ -1088,6 +1519,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		sign = (1 if toLeft else -1) * directionSign
 		self._logGesture(gesture, "horizontal", velocityX, totalTicks)
 		self._resetIndicator(gesture.x, gesture.y)
+		self._sessionDiag = None
 		self._resetUiaBackend()
 		self._prepareFollowScroll(gesture.x, gesture.y)
 		self._startGlide(totalTicks, sign, isVertical=False)
@@ -1109,6 +1541,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def _step(self, generation):
 		if generation != self._generation or self._stepIndex >= len(self._steps):
 			return
+		started = time.perf_counter()
+		if self._glideSession is not None:
+			self._sessionDiag = self._glideSession.diag
 		stepTicks = self._steps[self._stepIndex]
 		self._stepIndex += 1
 		self._pendingDelta += stepTicks * self._sign * winUser.WHEEL_DELTA
@@ -1123,16 +1558,22 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				return
 			self._indicatorTick(self._isVertical)
 		if self._stepIndex < len(self._steps):
-			core.callLater(momentum.INTERVAL_MS, self._step, generation)
+			elapsedMs = (time.perf_counter() - started) * 1000.0
+			delayMs = max(0, int(round(momentum.INTERVAL_MS - elapsedMs)))
+			core.callLater(delayMs, self._step, generation)
 		else:
 			self._finishAnimation()
 
 	def _finishAnimation(self):
+		session = self._glideSession
+		if session is not None:
+			self._sessionDiag = session.diag
 		if self._pendingDelta:
 			self._performScroll(int(self._pendingDelta), self._isVertical)
 		self._steps = []
 		self._pendingDelta = 0.0
 		self._restorePointer()
+		self._logSessionDiag("glide-finished", session)
 		self._scheduleFinalIndicator(self._isVertical)
 
 	@script(

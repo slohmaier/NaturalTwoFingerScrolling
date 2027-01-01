@@ -31,6 +31,29 @@ Python's `markdown` module for the readme HTML.
   pure, no NVDA imports, covered by tests. Sound is played with `tones.beep`.
 - `taps.py` - pure two-finger tap, plural tap and tap-and-hold detector.
 - `pinch.py` - pure pinch distance, midpoint and lock threshold math.
+- `touchpad.py` - Windows 11 precision touchpad backend (experimental,
+  disabled by default via `touchpadBackend = False`). Creates a synthetic
+  `PT_TOUCHPAD` device via `CreateSyntheticPointerDevice2` and injects
+  two-finger pan frames through `InjectSyntheticPointerInput` on a dedicated
+  worker thread at about 100 Hz. Injection was accepted by the API and frames
+  were sent, but did not scroll the target during real touchscreen gestures;
+  kept behind the config flag for further diagnosis.
+- `wheel.py` - default worker-thread wheel backend (`wheelWorker = True`).
+  Touch deltas are converted to wheel units and accumulated fractionally; a
+  dedicated thread sends small `SendInput` wheel steps at about 100 Hz and
+  plays the same decaying momentum glide. The pointer is moved to the touch
+  point at gesture start and restored after the glide according to the pointer
+  setting. Falls back to the legacy UIA/wheel path when disabled, when
+  `fullNotches` is on, or when SendInput fails.
+- `follow.py` - pure per-gesture follow delta accumulator. The touch thread
+  adds deltas under a lock; only the first delta schedules one main-thread
+  drain, later deltas coalesce into the pending net amount per axis. Pending
+  drains reschedule with `callLater(0)` so UIA latency paces the queue; lift
+  flushes the remaining pending delta before glide. Glide steps schedule by
+  `max(0, INTERVAL_MS - elapsed)`. Each gesture owns its `FollowSession` and
+  diagnostics dict, so delayed callbacks cannot overwrite a newer gesture's
+  diagnostics. The scroll tone uses the cached UIA axis percent instead of a
+  synchronous UIA property read during follow/glide.
 - Touch ownership: `touchhook.py` swallows all two-finger gestures from NVDA
   and runs the add-on's own two-finger processor; taps and tap-and-hold are
   re-emitted synthetically via `TouchInputGesture`, flicks emit a synthetic
@@ -100,6 +123,19 @@ ownCloud and is used to roll the setup out to other touch devices via
   emitted, `_nudgePointer` moves the pointer one pixel and back (30 ms apart,
   then 20 ms settle) before the glide starts, unless pointer behaviour is `off`
   or the UIA backend is active.
+- UIA percent-per-notch is derived from the scrollable range: viewport extent
+  and `viewSize` give total content height, the range is content minus
+  viewport, and a 120 px notch is mapped onto UIA's 0 to 100 percent across
+  that range. The upper clamp is 100 percent so short pages still scroll by a
+  physical notch.
+- Per-session INFO diagnostics log `NaturalScrolling: session <phase> ...`
+  at lift and glide end: backend/source, object-at-point, window and container
+  rect, axes, percent-per-notch and range/content/px-per-notch per axis, UIA
+  start/current/target and ok/clamp/boundary counts, UIA failures/no-axis,
+  wheel calls/errors, follow received/coalesced/drains, UIA call average/max
+  milliseconds, pointer moved and nudge.
+  `SetScrollPercent` failure logs at INFO once per session before the wheel
+  fallback.
 - Partial wheel deltas are honoured by Chromium and most Win32 apps; the
   "full notches" option covers applications that are not.
 - The horizontal axis uses `MOUSEEVENTF_HWHEEL`. Browsers (Brave, Chromium,

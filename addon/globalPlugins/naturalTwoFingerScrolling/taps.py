@@ -178,7 +178,7 @@ class TapDetector:
 		events = self._expire(now)
 		finger = self._fingers.pop(fingerId, None)
 		candidate = self._candidate
-		if candidate is None:
+		if candidate is None or finger is None:
 			return events
 		if fingerId not in candidate["ids"]:
 			return events

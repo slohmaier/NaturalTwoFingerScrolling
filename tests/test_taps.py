@@ -98,6 +98,16 @@ def test_third_finger_cancels_tap():
 	assert detector.tick(0.5) == []
 
 
+def test_up_for_unknown_finger_is_ignored():
+	detector = taps.TapDetector()
+	detector.down(1, 100, 100, 0.0)
+	detector.down(2, 120, 100, 0.01)
+	detector.up(3, 110, 100, 0.02)
+	detector.up(1, 100, 100, 0.03)
+	detector.up(2, 120, 100, 0.04)
+	assert detector.tick(0.5) != []
+
+
 def test_tap_started_after_deadline_starts_new_count():
 	detector = taps.TapDetector()
 	_tap(detector, 0.0)
