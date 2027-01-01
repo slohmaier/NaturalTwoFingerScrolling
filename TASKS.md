@@ -197,6 +197,10 @@
   passes lift velocity 0 for gestures over 800 ms, so no synthetic flick or
   momentum starts. 52 tests pass.
 
+- 2027-01-01: Added a "Don't show this warning again" checkbox to the warning
+  dialog (saves `hideInputGesturesWarning` immediately) and a matching checkbox
+  in the add-on settings panel. 55 tests pass.
+
 - 2027-01-01: Startup warning now uses NVDA's `gui.message.HtmlMessageDialog`
   with a full browseable HTML document (heading, paragraphs, conflict list,
   suggested remapping) and Open Input Gestures/Close buttons, shown

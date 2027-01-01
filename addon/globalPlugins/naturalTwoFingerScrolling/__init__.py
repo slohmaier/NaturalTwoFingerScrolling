@@ -342,8 +342,10 @@ class WarningDialog(gui.message.HtmlMessageDialog):
 
 	_DEFAULT_WEBVIEW_SIZE = (700, 480)
 
-	def __init__(self, parent, document, onOpen=None):
+	def __init__(self, parent, document, onOpen=None, onHide=None):
 		self._onOpenCallback = onOpen
+		self._onHideCallback = onHide
+		self._hideCheckBox = None
 		openButton = gui.message.Button(
 			id=gui.message.ReturnCode.CUSTOM_1,
 			label=_("&Open Input Gestures"),
@@ -357,9 +359,24 @@ class WarningDialog(gui.message.HtmlMessageDialog):
 			buttons=(openButton, gui.message.DefaultButton.CLOSE),
 		)
 
+	def _addContents(self, contentsSizer):
+		# Translators: Check box in the startup gesture warning dialog.
+		self._hideCheckBox = wx.CheckBox(self, label=_("Don't show this warning again"))
+		contentsSizer.addItem(self._hideCheckBox)
+
+	def _saveHideIfChecked(self):
+		if self._hideCheckBox is not None and self._hideCheckBox.GetValue():
+			if self._onHideCallback is not None:
+				self._onHideCallback()
+
 	def _onOpen(self, payload=None):
+		self._saveHideIfChecked()
 		if self._onOpenCallback is not None:
 			wx.CallAfter(self._onOpenCallback)
+
+	def _onCloseEvent(self, evt):
+		self._saveHideIfChecked()
+		super()._onCloseEvent(evt)
 
 
 class NaturalScrollingPanel(SettingsPanel):
@@ -467,6 +484,15 @@ class NaturalScrollingPanel(SettingsPanel):
 		)
 		self.scrollIndicatorCheckBox.SetValue(settings["scrollIndicator"])
 
+		# Translators: Check box to hide the startup warning about taken-over touch gestures.
+		self.hideInputGesturesWarningCheckBox = helper.addItem(
+			wx.CheckBox(
+				self,
+				label=_("Do not show the startup warning about taken-over touch gestures"),
+			),
+		)
+		self.hideInputGesturesWarningCheckBox.SetValue(settings["hideInputGesturesWarning"])
+
 		# Translators: Check box to zoom with a two-finger pinch.
 		self.pinchZoomCheckBox = helper.addItem(
 			wx.CheckBox(
@@ -487,6 +513,7 @@ class NaturalScrollingPanel(SettingsPanel):
 		settings["horizontal"] = self.horizontalCheckBox.GetValue()
 		settings["horizontalInvert"] = self.horizontalInvertCheckBox.GetValue()
 		settings["scrollIndicator"] = self.scrollIndicatorCheckBox.GetValue()
+		settings["hideInputGesturesWarning"] = self.hideInputGesturesWarningCheckBox.GetValue()
 		settings["pinchZoom"] = self.pinchZoomCheckBox.GetValue()
 
 
@@ -577,6 +604,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			log.exception("NaturalScrolling: could not open Input Gestures")
 
+	def _hideWarning(self):
+		try:
+			config.conf[ADDON_SECTION]["hideInputGesturesWarning"] = True
+			config.conf.save()
+		except Exception:
+			log.exception("NaturalScrolling: could not save warning preference")
+
 	def _findSwallowedBindings(self):
 		settings = config.conf[ADDON_SECTION]
 		names = bindings.swallowedGestureNames(
@@ -664,7 +698,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				% (heading, heading, intro, listLabel, "".join(items), remapLabel, remap)
 			)
 			parent = gui.mainFrame if gui.mainFrame else None
-			self._warningDialog = WarningDialog(parent, document, onOpen=self._openInputGestures)
+			self._warningDialog = WarningDialog(
+				parent,
+				document,
+				onOpen=self._openInputGestures,
+				onHide=self._hideWarning,
+			)
 			self._warningDialog.Bind(wx.EVT_CLOSE, self._onWarningClosed)
 			self._warningDialog.Show()
 		except Exception:
