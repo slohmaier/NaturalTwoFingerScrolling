@@ -39,12 +39,18 @@ Python's `markdown` module for the readme HTML.
   were sent, but did not scroll the target during real touchscreen gestures;
   kept behind the config flag for further diagnosis.
 - `wheel.py` - default worker-thread wheel backend (`wheelWorker = True`).
-  Touch deltas are converted to wheel units and accumulated fractionally; a
-  dedicated thread sends small `SendInput` wheel steps at about 100 Hz and
-  plays the same decaying momentum glide. The pointer is moved to the touch
-  point at gesture start and restored after the glide according to the pointer
-  setting. Falls back to the legacy UIA/wheel path when disabled, when
-  `fullNotches` is on, or when SendInput fails.
+  Touch deltas are converted to wheel units at Chromium's 100 CSS px per
+  120-unit notch (1:1 with finger pixels) scaled by `scrollGain` (default
+  1.0) and accumulated fractionally; a dedicated thread sends small
+  `SendInput` wheel steps at about 100 Hz and plays the same decaying momentum
+  glide. The pointer is moved to the touch point at gesture start and restored
+  after the glide according to the pointer setting. Falls back to the legacy
+  UIA/wheel path when disabled, when `fullNotches` is on, or when SendInput
+  fails.
+- Flick velocity is estimated from our own recent midpoint samples in
+  `momentum.recentVelocity`: last 120 ms window, median-filtered intervals,
+  zero when the finger was stationary before lift; threshold is
+  `momentum.FLICK_MIN_VELOCITY` = 120 px/s.
 - `follow.py` - pure per-gesture follow delta accumulator. The touch thread
   adds deltas under a lock; only the first delta schedules one main-thread
   drain, later deltas coalesce into the pending net amount per axis. Pending

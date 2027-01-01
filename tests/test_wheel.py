@@ -20,6 +20,18 @@ wheel = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wheel)
 
 
+def test_wheel_units_match_finger_pixels():
+	for pixels in (10.0, 27.5, 55.0, 120.0):
+		units = wheel.wheelUnitsForPixels(pixels, isVertical=True, scrollGain=1.0)
+		content = units * wheel.CONTENT_PIXELS_PER_WHEEL_UNIT
+		assert abs(content - pixels) < 1e-9
+	assert wheel.wheelUnitsForPixels(55.0, isVertical=False, scrollGain=1.0) < 0
+	assert abs(
+		wheel.wheelUnitsForPixels(55.0, isVertical=True, scrollGain=1.5)
+		- wheel.wheelUnitsForPixels(55.0, isVertical=True, scrollGain=1.0) * 1.5
+	) < 1e-9
+
+
 def test_split_wheel_delta_accumulates_fractional_units():
 	accumulator = 0.0
 	steps = []

@@ -132,6 +132,14 @@
   horizontal UIA scrolling and pointer behaviour only affecting the wheel
   fallback.
 
+- 2027-01-01: Matched wheel worker speed to finger movement: Chromium scrolls
+  100 CSS px per 120-unit notch, so wheel units are now
+  `deltaPixels * scrollGain / (100/120)` with `scrollGain` default 1.0
+  (1:1 content px per finger px) and the glide uses the same gain. Replaced
+  NVDA tracker lift velocity with `momentum.recentVelocity` over the last
+  120 ms of midpoint samples (median-filtered, zero when stationary before
+  lift) and raised the flick threshold to 120 px/s. 51 tests pass.
+
 - 2026-12-31: Added `wheel.py` worker-thread wheel backend (SendInput small
   wheel steps ~100 Hz with fractional accumulator, pointer moved to touch point
   and restored, momentum glide) and made it the default (`wheelWorker = True`).

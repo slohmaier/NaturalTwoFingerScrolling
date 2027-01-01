@@ -54,6 +54,7 @@ CONFIG_SPEC = {
 	"pinchZoom": "boolean(default=True)",
 	"touchpadBackend": "boolean(default=False)",
 	"wheelWorker": "boolean(default=True)",
+	"scrollGain": "float(0.25, 4.0, default=1.0)",
 	"hideInputGesturesWarning": "boolean(default=False)",
 	# Retained for profiles created by 0.4.0 and 0.5.0; no longer used.
 	"shownFirstRunNotice": "boolean(default=False)",
@@ -624,10 +625,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			)
 			return
 		if backend == "wheel" and self._wheel is not None:
-			units = momentum.unitsForMovement(
+			units = wheel.wheelUnitsForPixels(
 				delta,
-				settings["followPixelsPerTick"],
 				isVertical=isVertical,
+				scrollGain=settings["scrollGain"],
 			)
 			self._wheel.followUnits(units * directionSign, isVertical)
 
@@ -1373,7 +1374,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return
 		backend = getattr(session, "backend", "legacy") if session is not None else "legacy"
 		# A tap or a very slow release should not produce momentum.
-		if abs(velocity) < 80:
+		if abs(velocity) < momentum.FLICK_MIN_VELOCITY:
 			log.debug("NaturalScrolling: lift too slow for a glide (%.0f px/s)" % abs(velocity))
 			if backend == "touchpad":
 				self._touchpad.lift()
@@ -1414,7 +1415,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return
 		if backend == "wheel":
 			velocitySign = 1.0 if velocity >= 0 else -1.0
-			glideUnits = totalTicks * wheel.WHEEL_DELTA_UNITS * directionSign * velocitySign
+			glideUnits = (
+				totalTicks * wheel.WHEEL_DELTA_UNITS * settings["scrollGain"] * directionSign * velocitySign
+			)
 			self._wheel.lift(glideUnits, durationMs, isVertical)
 			self._logSessionDiag("lift-glide", session)
 			core.callLater(int(durationMs) + 120, self._restorePointer)

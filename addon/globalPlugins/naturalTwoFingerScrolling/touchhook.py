@@ -341,13 +341,6 @@ class TouchHook:
 			consumed = self._taps.contactConsumed
 		if events:
 			core.callLater(0, self._dispatchTapEvents, events)
-		if complete and completedTracker is not None and self._session is not None:
-			try:
-				velocityX, velocityY = completedTracker.getVelocity()
-				self._session["liftVelocitiesX"].append(velocityX)
-				self._session["liftVelocitiesY"].append(velocityY)
-			except Exception:
-				log.debugWarning("NaturalScrolling: could not read lift velocity", exc_info=True)
 		activeTrackers = list(manager.singleTouchTrackersByID.values())
 		if not activeTrackers:
 			if self._session is not None:
@@ -376,8 +369,7 @@ class TouchHook:
 				"pendingY": 0.0,
 				"lastSend": 0.0,
 				"pixelsPerTick": max(1.0, float(self._getPixelsPerTick())),
-				"liftVelocitiesX": [],
-				"liftVelocitiesY": [],
+				"samples": [(now, averageX, averageY)],
 				"startDistance": pinch.distance(
 					activeTrackers[0].x,
 					activeTrackers[0].y,
@@ -401,6 +393,11 @@ class TouchHook:
 					log.exception("NaturalScrolling: down callback failed")
 			return
 		session = self._session
+		samples = session["samples"]
+		samples.append((now, averageX, averageY))
+		cutoff = now - 0.20
+		if samples and samples[0][0] < cutoff:
+			session["samples"] = [sample for sample in samples if sample[0] >= cutoff]
 		if consumed:
 			session["mode"] = "taphold"
 			return
@@ -574,8 +571,7 @@ class TouchHook:
 			self._finishNativePinch(session)
 			return
 		axis = session["axis"]
-		liftX = max(session["liftVelocitiesX"], key=abs) if session["liftVelocitiesX"] else 0.0
-		liftY = max(session["liftVelocitiesY"], key=abs) if session["liftVelocitiesY"] else 0.0
+		liftX, liftY = momentum.recentVelocity(session.get("samples", []), self._endedAt)
 		if axis is None:
 			if mode is None:
 				axis = momentum.AXIS_X if abs(liftX) > abs(liftY) else momentum.AXIS_Y
@@ -588,8 +584,8 @@ class TouchHook:
 		velocity = liftY if isVertical else liftX
 		if not isVertical and not self._isHorizontalEnabled():
 			velocity = 0.0
-		if mode == "scroll" or abs(velocity) >= 80:
-			kind = "flick" if abs(velocity) >= 80 else "drag"
+		if mode == "scroll" or abs(velocity) >= momentum.FLICK_MIN_VELOCITY:
+			kind = "flick" if abs(velocity) >= momentum.FLICK_MIN_VELOCITY else "drag"
 			log.info(
 				"NaturalScrolling: gesture %s axis=%s v=%.0f px/s duration=%.0fms"
 				% (

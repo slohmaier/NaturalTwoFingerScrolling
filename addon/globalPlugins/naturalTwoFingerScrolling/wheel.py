@@ -24,6 +24,9 @@ MOUSEEVENTF_HWHEEL = 0x01000
 FRAME_INTERVAL = 0.010
 WHEEL_DELTA_UNITS = 120.0
 
+#: Chromium-based applications scroll 100 CSS pixels per 120-unit wheel notch.
+CONTENT_PIXELS_PER_WHEEL_UNIT = 100.0 / 120.0
+
 
 class MOUSEINPUT(ctypes.Structure):
 	_fields_ = [
@@ -61,6 +64,12 @@ _USER32, _SEND_INPUT = loadUser32()
 
 def available():
 	return _SEND_INPUT is not None
+
+
+def wheelUnitsForPixels(deltaPixels, isVertical=True, scrollGain=1.0):
+	"""Return wheel units that scroll one content pixel per finger pixel."""
+	units = float(deltaPixels) * float(scrollGain) / CONTENT_PIXELS_PER_WHEEL_UNIT
+	return units if isVertical else -units
 
 
 def splitWheelDelta(accumulator, delta):

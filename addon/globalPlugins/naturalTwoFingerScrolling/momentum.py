@@ -36,6 +36,17 @@ MAX_PERCENT_PER_NOTCH = 100.0
 #: Finger movement in pixels after which the dominant axis of a gesture wins.
 AXIS_LOCK_THRESHOLD_PX = 12.0
 
+#: Minimum lift velocity for a two-finger flick, in pixels per second.
+FLICK_MIN_VELOCITY = 120.0
+
+#: Window and stationarity limits for the lift velocity estimator, in seconds.
+VELOCITY_WINDOW_S = 0.12
+VELOCITY_STILL_LIMIT_S = 0.12
+
+#: Longest valid sample gap and highest plausible touch velocity for the estimator.
+VELOCITY_MAX_SAMPLE_GAP_S = 0.08
+VELOCITY_MAX_PX_PER_S = 10000.0
+
 #: Axis names used for the per-session axis lock.
 AXIS_X = "x"
 AXIS_Y = "y"
@@ -65,6 +76,51 @@ def wheelDeltaSign(velocityPxPerSecond, isVertical=True):
 	if isVertical:
 		return -1 if negative else 1
 	return 1 if negative else -1
+
+
+def _median(values):
+	ordered = sorted(values)
+	count = len(ordered)
+	if count % 2:
+		return ordered[count // 2]
+	mid = count // 2
+	return (ordered[mid - 1] + ordered[mid]) / 2.0
+
+
+def recentVelocity(samples, endTime, window=VELOCITY_WINDOW_S, stillLimit=VELOCITY_STILL_LIMIT_S):
+	"""Return a robust (vx, vy) in pixels per second from recent midpoint samples.
+
+	``samples`` is a sequence of ``(time, x, y)`` tuples. Samples are ignored if
+	the finger was stationary before lift, and per-interval velocities are
+	median-filtered so a single lift glitch cannot produce a false flick.
+	"""
+	if not samples:
+		return 0.0, 0.0
+	lastTime = float(samples[-1][0])
+	if float(endTime) - lastTime > float(stillLimit):
+		return 0.0, 0.0
+	windowStart = lastTime - float(window)
+	recent = [sample for sample in samples if float(sample[0]) >= windowStart]
+	if len(recent) < 2:
+		return 0.0, 0.0
+	span = float(recent[-1][0]) - float(recent[0][0])
+	if span < 0.02:
+		return 0.0, 0.0
+	vxs = []
+	vys = []
+	for first, second in zip(recent, recent[1:]):
+		dt = float(second[0]) - float(first[0])
+		if dt < 0.004 or dt > VELOCITY_MAX_SAMPLE_GAP_S:
+			continue
+		vx = (float(second[1]) - float(first[1])) / dt
+		vy = (float(second[2]) - float(first[2])) / dt
+		if abs(vx) > VELOCITY_MAX_PX_PER_S or abs(vy) > VELOCITY_MAX_PX_PER_S:
+			continue
+		vxs.append(vx)
+		vys.append(vy)
+	if not vxs:
+		return 0.0, 0.0
+	return _median(vxs), _median(vys)
 
 
 def lockAxis(deltaX, deltaY, threshold=AXIS_LOCK_THRESHOLD_PX):

@@ -130,6 +130,33 @@ def test_percent_per_notch_allows_more_than_ten_percent_on_short_pages():
 	assert notch > 10.0
 
 
+def test_recent_velocity_steady_slow_drag():
+	samples = [(i * 0.01, 100.0, 200.0 + i * 0.5) for i in range(12)]
+	vx, vy = momentum.recentVelocity(samples, 0.115)
+	assert abs(vx) < 1e-9
+	assert abs(vy - 50.0) < 1e-6
+
+
+def test_recent_velocity_is_zero_when_stationary_before_lift():
+	samples = [(i * 0.01, 100.0, 200.0) for i in range(12)]
+	vx, vy = momentum.recentVelocity(samples, 0.4)
+	assert vx == 0.0 and vy == 0.0
+	vx, vy = momentum.recentVelocity(samples, 0.13)
+	assert abs(vx) < 1e-9 and abs(vy) < 1e-9
+
+
+def test_recent_velocity_rejects_single_outlier():
+	samples = [(i * 0.01, 100.0, 100.0 + i) for i in range(6)]
+	samples.append((0.06, 100.0, 300.0))
+	vx, vy = momentum.recentVelocity(samples, 0.065)
+	assert abs(vx) < 1e-9
+	assert abs(vy - 100.0) < 1e-6
+
+
+def test_flick_threshold_is_used_for_slow_drags():
+	assert momentum.FLICK_MIN_VELOCITY > 80.0
+
+
 def test_scroll_percent_target_directions_and_clamping():
 	notch = 0.8
 	assert abs(momentum.scrollPercentTarget(50, 120, notch, True) - 49.2) < 1e-9
