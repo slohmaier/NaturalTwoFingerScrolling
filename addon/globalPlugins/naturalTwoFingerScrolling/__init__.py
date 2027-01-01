@@ -336,14 +336,15 @@ def _fingerVelocity(gesture):
 
 
 class WarningDialog(wx.Dialog):
-	"""Accessible warning dialog with focusable read-only text and buttons."""
+	"""Accessible non-modal warning dialog with focusable text and buttons."""
 
-	def __init__(self, parent, text):
+	def __init__(self, parent, text, onOpen=None):
 		super().__init__(
 			parent,
 			title=_("Natural 2-finger scrolling"),
 			style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
 		)
+		self._onOpenCallback = onOpen
 		self._text = wx.TextCtrl(
 			self,
 			value=text,
@@ -376,13 +377,13 @@ class WarningDialog(wx.Dialog):
 			self.Raise()
 
 	def _onOpen(self, event):
-		self.EndModal(wx.ID_YES)
+		callback = self._onOpenCallback
+		self.Close()
+		if callback is not None:
+			wx.CallAfter(callback)
 
 	def _onClose(self, event=None):
-		if self.IsModal():
-			self.EndModal(wx.ID_CLOSE)
-		else:
-			self.Close()
+		self.Destroy()
 
 	def _onCharHook(self, event):
 		if event.GetKeyCode() == wx.WXK_ESCAPE:
@@ -676,13 +677,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				)
 			)
 			parent = gui.mainFrame if gui.mainFrame else None
-			dialog = WarningDialog(parent, "\n".join(lines))
-			result = dialog.ShowModal()
-			dialog.Destroy()
-			if result == wx.ID_YES:
-				self._openInputGestures()
+			self._warningDialog = WarningDialog(parent, "\n".join(lines), onOpen=self._openInputGestures)
+			self._warningDialog.Bind(wx.EVT_CLOSE, self._onWarningClosed)
+			self._warningDialog.Show()
 		except Exception:
 			log.debugWarning("NaturalScrolling: could not check gesture bindings", exc_info=True)
+
+	def _onWarningClosed(self, event):
+		self._warningDialog = None
+		event.Skip()
 
 	def _onSessionLockStateChanged(self, isNowLocked):
 		"""Release touch while the session is locked and restore it afterwards.
