@@ -39,6 +39,9 @@ AXIS_LOCK_THRESHOLD_PX = 12.0
 #: Minimum lift velocity for a two-finger flick, in pixels per second.
 FLICK_MIN_VELOCITY = 120.0
 
+#: Maximum gesture duration for a two-finger flick, in seconds.
+FLICK_MAX_DURATION_S = 0.8
+
 #: Window and stationarity limits for the lift velocity estimator, in seconds.
 VELOCITY_WINDOW_S = 0.12
 VELOCITY_STILL_LIMIT_S = 0.12
@@ -85,6 +88,16 @@ def _median(values):
 		return ordered[count // 2]
 	mid = count // 2
 	return (ordered[mid - 1] + ordered[mid]) / 2.0
+
+
+def isFlick(velocityPxPerSecond, durationSeconds):
+	"""Return whether a lift velocity and gesture duration describe a flick."""
+	try:
+		velocity = abs(float(velocityPxPerSecond))
+		duration = float(durationSeconds)
+	except (TypeError, ValueError):
+		return False
+	return velocity >= FLICK_MIN_VELOCITY and 0.0 <= duration <= FLICK_MAX_DURATION_S
 
 
 def recentVelocity(samples, endTime, window=VELOCITY_WINDOW_S, stillLimit=VELOCITY_STILL_LIMIT_S):

@@ -584,18 +584,21 @@ class TouchHook:
 		velocity = liftY if isVertical else liftX
 		if not isVertical and not self._isHorizontalEnabled():
 			velocity = 0.0
+		durationSeconds = max(0.0, self._endedAt - session.get("downTime", self._endedAt))
+		flick = momentum.isFlick(velocity, durationSeconds)
 		if mode == "scroll" or abs(velocity) >= momentum.FLICK_MIN_VELOCITY:
-			kind = "flick" if abs(velocity) >= momentum.FLICK_MIN_VELOCITY else "drag"
+			kind = "flick" if flick else "drag"
 			log.info(
 				"NaturalScrolling: gesture %s axis=%s v=%.0f px/s duration=%.0fms"
 				% (
 					kind,
 					"vertical" if isVertical else "horizontal",
 					abs(velocity),
-					(time.time() - session.get("downTime", self._endedAt)) * 1000.0,
+					durationSeconds * 1000.0,
 				),
 			)
+		liftVelocity = velocity if flick else 0.0
 		try:
-			self._onLift(axis, velocity)
+			self._onLift(axis, liftVelocity)
 		except Exception:
 			log.exception("NaturalScrolling: lift callback failed")

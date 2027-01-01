@@ -192,6 +192,11 @@
   moved and nudge state. UIA `SetScrollPercent` failure now logs at INFO once
   per session. 32 tests pass.
 
+- 2027-01-01: Long gestures no longer count as flicks: added
+  `FLICK_MAX_DURATION_S = 0.8` and `momentum.isFlick`; `touchhook._endSession`
+  passes lift velocity 0 for gestures over 800 ms, so no synthetic flick or
+  momentum starts. 52 tests pass.
+
 ## Open
 
 - Test the synthetic precision touchpad backend in OpenCode Desktop and Brave

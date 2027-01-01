@@ -157,6 +157,15 @@ def test_flick_threshold_is_used_for_slow_drags():
 	assert momentum.FLICK_MIN_VELOCITY > 80.0
 
 
+def test_is_flick_requires_speed_and_short_duration():
+	assert momentum.isFlick(350.0, 0.35) is True
+	assert momentum.isFlick(-700.0, 0.8) is True
+	assert momentum.isFlick(101.0, 0.35) is False
+	assert momentum.isFlick(1021.0, 1.288) is False
+	assert momentum.isFlick(153.0, 2.442) is False
+	assert momentum.isFlick(350.0, -0.1) is False
+
+
 def test_scroll_percent_target_directions_and_clamping():
 	notch = 0.8
 	assert abs(momentum.scrollPercentTarget(50, 120, notch, True) - 49.2) < 1e-9
