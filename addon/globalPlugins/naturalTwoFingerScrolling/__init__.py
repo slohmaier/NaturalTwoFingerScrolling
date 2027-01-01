@@ -4,6 +4,7 @@
 # This file is covered by the GNU General Public License.
 # See the file COPYING.txt for more details.
 
+import html
 import time
 
 import addonHandler
@@ -16,6 +17,7 @@ import core
 import globalPluginHandler
 import gui
 import gui.guiHelper
+import gui.message
 import inputCore
 import mouseHandler
 import tones
@@ -335,61 +337,29 @@ def _fingerVelocity(gesture):
 	return vx / count, vy / count
 
 
-class WarningDialog(wx.Dialog):
-	"""Accessible non-modal warning dialog with focusable text and buttons."""
+class WarningDialog(gui.message.HtmlMessageDialog):
+	"""Non-modal HTML warning dialog browseable with NVDA."""
 
-	def __init__(self, parent, text, onOpen=None):
+	_DEFAULT_WEBVIEW_SIZE = (700, 480)
+
+	def __init__(self, parent, document, onOpen=None):
+		self._onOpenCallback = onOpen
+		openButton = gui.message.Button(
+			id=gui.message.ReturnCode.CUSTOM_1,
+			label=_("&Open Input Gestures"),
+			callback=self._onOpen,
+			closesDialog=True,
+		)
 		super().__init__(
 			parent,
+			document,
 			title=_("Natural 2-finger scrolling"),
-			style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
+			buttons=(openButton, gui.message.DefaultButton.CLOSE),
 		)
-		self._onOpenCallback = onOpen
-		self._text = wx.TextCtrl(
-			self,
-			value=text,
-			style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_WORDWRAP | wx.BORDER_SIMPLE,
-		)
-		self._text.SetName(_("Warning text"))
-		self._openButton = wx.Button(self, label=_("&Open Input Gestures"))
-		self._closeButton = wx.Button(self, id=wx.ID_CLOSE, label=_("&Close"))
-		sizer = wx.BoxSizer(wx.VERTICAL)
-		sizer.Add(self._text, proportion=1, flag=wx.EXPAND | wx.ALL, border=10)
-		buttonSizer = wx.BoxSizer(wx.HORIZONTAL)
-		buttonSizer.AddStretchSpacer()
-		buttonSizer.Add(self._openButton, flag=wx.RIGHT, border=8)
-		buttonSizer.Add(self._closeButton)
-		sizer.Add(buttonSizer, flag=wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, border=10)
-		self.SetSizer(sizer)
-		self.SetMinSize((520, 360))
-		self.SetSize((640, 440))
-		self.CentreOnParent()
-		self._openButton.Bind(wx.EVT_BUTTON, self._onOpen)
-		self._closeButton.Bind(wx.EVT_BUTTON, self._onClose)
-		self.Bind(wx.EVT_CLOSE, self._onClose)
-		self.Bind(wx.EVT_CHAR_HOOK, self._onCharHook)
-		wx.CallAfter(self._focusText)
 
-	def _focusText(self):
-		if self:
-			self._text.SetFocus()
-			self._text.SetInsertionPoint(0)
-			self.Raise()
-
-	def _onOpen(self, event):
-		callback = self._onOpenCallback
-		self.Close()
-		if callback is not None:
-			wx.CallAfter(callback)
-
-	def _onClose(self, event=None):
-		self.Destroy()
-
-	def _onCharHook(self, event):
-		if event.GetKeyCode() == wx.WXK_ESCAPE:
-			self._onClose()
-			return
-		event.Skip()
+	def _onOpen(self, payload=None):
+		if self._onOpenCallback is not None:
+			wx.CallAfter(self._onOpenCallback)
 
 
 class NaturalScrollingPanel(SettingsPanel):
@@ -649,35 +619,52 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			conflicts = self._findSwallowedBindings()
 			if not conflicts:
 				return
-			# Translators: Startup warning when swallowed two-finger gestures are also bound in NVDA.
-			text = _(
-				"Natural 2-finger scrolling takes over two-finger flicks and taps while content "
-				"follows the fingers. Some quick scrolls can look like a flick. The gestures below "
-				"are also bound to NVDA commands, so those commands will not run from touch while "
-				"the add-on handles the gesture.\n\n"
-				"Suggested remapping in Input Gestures: move review mode next and previous to "
-				"three-finger flick up and down, and word navigation to three-finger flick left and "
-				"right. Check for conflicts with other add-ons such as Enhanced Touch Gestures.",
-			)
 			log.info(
 				"NaturalScrolling: swallowed gestures bound: %s"
 				% ", ".join(identifier for identifier, _commands in conflicts)
 			)
-			lines = [text, ""]
-			# Translators: Label before the list of conflicting touch gesture bindings.
-			lines.append(_("Touch gestures taken over by the add-on that are also bound in NVDA:"))
+			items = []
 			for identifier, commands in conflicts:
-				lines.append("%s: %s" % (self._gestureDescription(identifier), ", ".join(commands)))
-			lines.append("")
-			# Translators: Label before the suggested remapping.
-			lines.append(
+				items.append(
+					"<li><strong>%s</strong>: %s</li>"
+					% (
+						html.escape(self._gestureDescription(identifier)),
+						html.escape(", ".join(commands)),
+					)
+				)
+			# Translators: HTML heading of the startup gesture warning dialog.
+			heading = html.escape(_("Natural 2-finger scrolling"))
+			# Translators: HTML paragraph in the startup gesture warning dialog.
+			intro = html.escape(
 				_(
-					"Suggested remapping: review mode to three-finger flick up/down; "
-					"word navigation to three-finger flick left/right."
+					"Natural 2-finger scrolling takes over two-finger flicks and taps while content "
+					"follows the fingers. Some quick scrolls can look like a flick. The gestures below "
+					"are also bound to NVDA commands, so those commands will not run from touch while "
+					"the add-on handles the gesture."
 				)
 			)
+			# Translators: HTML paragraph label before the conflicting gesture list.
+			listLabel = html.escape(
+				_("Touch gestures taken over by the add-on that are also bound in NVDA:")
+			)
+			# Translators: HTML paragraph with the suggested remapping.
+			remap = html.escape(
+				_(
+					"Suggested remapping in Input Gestures: move review mode next and previous to "
+					"three-finger flick up and down, and word navigation to three-finger flick left "
+					"and right. Check for conflicts with other add-ons such as Enhanced Touch Gestures."
+				)
+			)
+			# Translators: HTML paragraph in the suggested remapping section.
+			remapLabel = html.escape(_("Suggested remapping"))
+			document = (
+				"<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>%s</title></head><body>"
+				"<h1>%s</h1><p>%s</p><h2>%s</h2><ul>%s</ul><h2>%s</h2><p>%s</p>"
+				"</body></html>"
+				% (heading, heading, intro, listLabel, "".join(items), remapLabel, remap)
+			)
 			parent = gui.mainFrame if gui.mainFrame else None
-			self._warningDialog = WarningDialog(parent, "\n".join(lines), onOpen=self._openInputGestures)
+			self._warningDialog = WarningDialog(parent, document, onOpen=self._openInputGestures)
 			self._warningDialog.Bind(wx.EVT_CLOSE, self._onWarningClosed)
 			self._warningDialog.Show()
 		except Exception:
