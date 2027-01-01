@@ -197,6 +197,14 @@
   passes lift velocity 0 for gestures over 800 ms, so no synthetic flick or
   momentum starts. 52 tests pass.
 
+- 2027-01-01: Replaced the startup gesture warning message box with an
+  accessible wx dialog: focusable read-only multiline text control with the
+  full warning, conflict list and suggested remapping, plus tab-focusable
+  Open Input Gestures and Close buttons, initial focus on text, Escape closes.
+  OpenCode native touch injection did not scroll the app, so OpenCode routes
+  to the legacy UIA backend again and `touchScrollBackend` defaults to false;
+  wheel worker remains for Brave and other apps. 55 tests pass.
+
 - 2027-01-01: Added native touch-drag scroll backend for OpenCode Desktop
   (`touchscroll.py`, foreground process detection, two injected contacts moved
   with finger deltas, released on lift) because OpenCode ignores wheel events

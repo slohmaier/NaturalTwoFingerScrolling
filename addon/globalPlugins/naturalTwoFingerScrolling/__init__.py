@@ -56,7 +56,7 @@ CONFIG_SPEC = {
 	"scrollIndicator": "boolean(default=True)",
 	"pinchZoom": "boolean(default=True)",
 	"touchpadBackend": "boolean(default=False)",
-	"touchScrollBackend": "boolean(default=True)",
+	"touchScrollBackend": "boolean(default=False)",
 	"wheelWorker": "boolean(default=True)",
 	"scrollGain": "float(0.25, 4.0, default=1.0)",
 	"hideInputGesturesWarning": "boolean(default=False)",
@@ -333,6 +333,62 @@ def _fingerVelocity(gesture):
 	if not count:
 		return 0.0, 0.0
 	return vx / count, vy / count
+
+
+class WarningDialog(wx.Dialog):
+	"""Accessible warning dialog with focusable read-only text and buttons."""
+
+	def __init__(self, parent, text):
+		super().__init__(
+			parent,
+			title=_("Natural 2-finger scrolling"),
+			style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
+		)
+		self._text = wx.TextCtrl(
+			self,
+			value=text,
+			style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_WORDWRAP | wx.BORDER_SIMPLE,
+		)
+		self._text.SetName(_("Warning text"))
+		self._openButton = wx.Button(self, label=_("&Open Input Gestures"))
+		self._closeButton = wx.Button(self, id=wx.ID_CLOSE, label=_("&Close"))
+		sizer = wx.BoxSizer(wx.VERTICAL)
+		sizer.Add(self._text, proportion=1, flag=wx.EXPAND | wx.ALL, border=10)
+		buttonSizer = wx.BoxSizer(wx.HORIZONTAL)
+		buttonSizer.AddStretchSpacer()
+		buttonSizer.Add(self._openButton, flag=wx.RIGHT, border=8)
+		buttonSizer.Add(self._closeButton)
+		sizer.Add(buttonSizer, flag=wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, border=10)
+		self.SetSizer(sizer)
+		self.SetMinSize((520, 360))
+		self.SetSize((640, 440))
+		self.CentreOnParent()
+		self._openButton.Bind(wx.EVT_BUTTON, self._onOpen)
+		self._closeButton.Bind(wx.EVT_BUTTON, self._onClose)
+		self.Bind(wx.EVT_CLOSE, self._onClose)
+		self.Bind(wx.EVT_CHAR_HOOK, self._onCharHook)
+		wx.CallAfter(self._focusText)
+
+	def _focusText(self):
+		if self:
+			self._text.SetFocus()
+			self._text.SetInsertionPoint(0)
+			self.Raise()
+
+	def _onOpen(self, event):
+		self.EndModal(wx.ID_YES)
+
+	def _onClose(self, event=None):
+		if self.IsModal():
+			self.EndModal(wx.ID_CLOSE)
+		else:
+			self.Close()
+
+	def _onCharHook(self, event):
+		if event.GetKeyCode() == wx.WXK_ESCAPE:
+			self._onClose()
+			return
+		event.Skip()
 
 
 class NaturalScrollingPanel(SettingsPanel):
@@ -620,14 +676,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				)
 			)
 			parent = gui.mainFrame if gui.mainFrame else None
-			dialog = wx.MessageDialog(
-				parent,
-				"\n".join(lines),
-				_("Natural 2-finger scrolling"),
-				wx.YES_NO | wx.ICON_INFORMATION,
-			)
-			# Translators: Button label to open NVDA's Input Gestures dialog.
-			dialog.SetYesNoLabels(_("&Open Input Gestures"), _("&Close"))
+			dialog = WarningDialog(parent, "\n".join(lines))
 			result = dialog.ShowModal()
 			dialog.Destroy()
 			if result == wx.ID_YES:
@@ -1398,16 +1447,18 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._touchpad is not None
 			and self._touchpad.enabledFor(settings["touchpadBackend"])
 		)
-		processName = touchscroll.foregroundProcessName() if settings["touchScrollBackend"] else ""
+		processName = touchscroll.foregroundProcessName()
+		isOpenCode = "opencode" in processName
 		useTouchScroll = (
 			not useTouchpad
 			and settings["touchScrollBackend"]
-			and "opencode" in processName
+			and isOpenCode
 			and self._touchScroll is not None
 		)
 		useWheelWorker = (
 			not useTouchpad
 			and not useTouchScroll
+			and not isOpenCode
 			and self._wheel is not None
 			and self._wheel.enabledFor(settings["wheelWorker"])
 			and not settings["fullNotches"]
